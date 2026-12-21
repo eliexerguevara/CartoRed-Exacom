@@ -1113,7 +1113,9 @@ const TopologyViewer = {
                             // Enlace agregado a mano en la pagina Hosts (equipos sin SNMP)
                             manual: !!peerData.manual || !!(back || {}).manual,
                             // Deducido por las tablas de MAC (equipo que no tenia ningun otro enlace)
-                            pormac: !!peerData.por_mac || !!(back || {}).por_mac
+                            pormac: !!peerData.por_mac || !!(back || {}).por_mac,
+                            // Enlace hacia un submapa (otra sucursal): por VPN, fibra o radio
+                            submapa: !!peerData.submapa || !!(back || {}).submapa
                         }
                     });
                 }
@@ -1533,6 +1535,11 @@ const TopologyViewer = {
 
     showNodeInfo(data) {
         const m = data.metadata || {};
+        if (m.tipo === 'submapa' && m.submapa) {   // como en Zabbix: el ícono de un submapa lleva a ese mapa
+            if (window.parent !== window && new URLSearchParams(location.search).has('embebido')) window.parent.location.href = 'plano.php?map=' + encodeURIComponent(m.submapa);
+            else location.href = 'viewer.php?map=' + encodeURIComponent(m.submapa);
+            return;
+        }
         const counts = m.counts || {};
 
         document.getElementById('dm-title').textContent = data.label || data.id;
@@ -1884,6 +1891,7 @@ window.DebugLog = DebugLog;
   <div><i style="border-top:2px solid #a78bfa"></i>Enlace manual</div>
   <div><i style="border-top:2px dashed #a78bfa"></i>Enlace manual de respaldo</div>
   <div><i style="border-top:2px dotted #60a5fa"></i>Deducido por tabla MAC</div>
+  <div><i style="border-top:2px dashed #22d3ee"></i>Hacia un submapa (sucursal)</div>
   <b>VLAN elegida</b>
   <div><i style="border-top:3px solid #22c55e"></i>Pasa la VLAN</div>
   <div><i style="border-top:2px dashed #22c55e"></i>Con la VLAN, sin cable directo</div>
@@ -1920,11 +1928,15 @@ const ICONOS = (() => {
             `<path d="M32 28v8M32 36L16 50M32 36v14M32 36l16 14"/>` +
             [16, 32, 48].map(x => `<circle cx="${x}" cy="52" r="3" fill="#fff" stroke="none"/>`).join('')),
         // servidor (SUPERMICRO / HP): tres unidades de rack
+        // submapa (otra sucursal / sitio): dos hojas de mapa con una red
+        submapa: svg(`<rect x="16" y="10" width="38" height="30" rx="3" opacity=".55"/><rect x="10" y="20" width="38" height="32" rx="3"/>` +
+            `<circle cx="20" cy="30" r="3" fill="#fff" stroke="none"/><circle cx="38" cy="30" r="3" fill="#fff" stroke="none"/>` +
+            `<circle cx="29" cy="43" r="3" fill="#fff" stroke="none"/><path d="M20 30h18M20 30l9 13M38 30l-9 13" stroke-width="2"/>`),
         servidor: svg([10, 25, 40].map(y => `<rect x="12" y="${y}" width="40" height="12" rx="2"/>` +
             `<path d="M18 ${y + 6}h14"/><circle cx="45" cy="${y + 6}" r="1.8" fill="#22c55e" stroke="none"/>`).join(''))
     };
 })();
-const COLOR_ROL = { router: '#2563eb', distribucion: '#0d9488', acceso: '#475569', externo: '#3f3f46', antena: '#c2410c', servidor: '#7e22ce', olt: '#be185d' };
+const COLOR_ROL = { submapa: '#0e7490', router: '#2563eb', distribucion: '#0d9488', acceso: '#475569', externo: '#3f3f46', antena: '#c2410c', servidor: '#7e22ce', olt: '#be185d' };
 
 // Ubiquiti / Mimosa = radioenlace: se dibuja con antena (salvo sus switches/routers EdgeSwitch, EdgeRouter, UniFi Switch)
 function esAntena(n) {
@@ -1946,6 +1958,7 @@ function esServidor(n) {
 
 function rolDe(n) {
     const d = n.data(), p = (d.platform || '') + ' ' + (d.label || '');
+    if ((d.metadata || {}).tipo === 'submapa') return 'submapa';
     if ((d.metadata || {}).tipo === 'olt') return 'olt';
     if (!d.discovered) return 'externo';
     const t = (d.metadata || {}).fijo ? (d.metadata || {}).tipo : '';
@@ -1964,6 +1977,8 @@ function rolDe(n) {
 }
 function estadoDe(n) {
     const e = ((n.data('metadata') || {}).estado || '').toLowerCase();
+    if ((n.data('metadata') || {}).tipo === 'submapa')   // como Zabbix: rojo si el submapa tiene problemas
+        return e.includes('error') || (n.data('metadata') || {}).caidos ? 'caido' : (e.includes('sin publicar') ? 'dibujado' : 'ok');
     if (!n.data('discovered')) return 'externo';
     if ((n.data('metadata') || {}).ip_duplicada) return 'duplicada';
     if ((n.data('metadata') || {}).sin_escaneo) return 'dibujado';
@@ -2024,6 +2039,13 @@ try { datosOcultos = new Set(JSON.parse(localStorage.getItem('mapa-datos-ocultos
 function textoStp(s) { return (s.modo || 'STP') + ' ' + (s.prioridad || '?') + ' hex'; }
 function etiquetaNodo(n) {
     const l = [];
+    const md = n.data('metadata') || {};
+    if (md.tipo === 'submapa') {
+        l.push('▸ ' + (n.data('nombreCorto') || md.titulo || n.id()));
+        l.push(`${md.equipos || 0} equipos` + (md.caidos ? ` · ${md.caidos} sin respuesta` : '') +
+               (/error/.test(md.estado || '') ? ' · error al actualizar' : /sin publicar/.test(md.estado || '') ? ' · sin publicar' : ''));
+        return l.join('\n');
+    }
     if (n.data('stpRoot')) l.push('ROOT');
     l.push(n.data('nombreCorto') || n.id());
     if (!datosOcultos.has('ip') && n.data('ip')) l.push(n.data('ip'));
@@ -2093,7 +2115,7 @@ function decorar(cy) {
         const rol = rolDe(n);
         n.data('rol', rol);
         n.data('estado', estadoDe(n));
-        const antena = rol !== 'olt' && esAntena(n), servidor = rol !== 'olt' && !antena && esServidor(n);
+        const antena = rol !== 'olt' && rol !== 'submapa' && esAntena(n), servidor = rol !== 'olt' && rol !== 'submapa' && !antena && esServidor(n);
         const dibujo = antena ? 'antena' : servidor ? 'servidor' : rol;
         n.data('antena', antena);
         n.data('servidor', servidor);
@@ -2101,6 +2123,7 @@ function decorar(cy) {
         n.data('vendorFill', COLOR_ROL[dibujo]);
         // Etiquetas cortas: sin el prefijo de sitio "S008 - " / "S008-SW_" (el nombre completo queda en el id)
         // "S008-SW_TABLERO_001" -> "TABLERO_001"; "S008 - SW-SFP-001" -> "SW-SFP-001"; "SW_CAMARAS_RACK" queda igual
+        if (rol === 'submapa' && n.data('nombreCorto') === undefined) n.data('nombreCorto', (n.data('metadata') || {}).titulo || n.id());
         if (n.data('nombreCorto') === undefined)
             n.data('nombreCorto', ((n.data('metadata') || {}).ip_duplicada ? '⚠ ' : '') +
                                   n.data('label').replace(/^S\d{3}-SW_/, '').replace(/^S\d{3}\s*-\s*/, ''));
@@ -2119,6 +2142,8 @@ function decorar(cy) {
         .selector('node[rol = "router"]').style({ 'width': 70, 'height': 70, 'shape': 'ellipse', 'font-size': '13px', 'font-weight': 600 })
         .selector('node[rol = "distribucion"]').style({ 'width': 64, 'height': 52, 'font-size': '12px', 'font-weight': 600 })
         .selector('node[rol = "olt"]').style({ 'width': 64, 'height': 52, 'font-size': '12px', 'font-weight': 600 })
+        .selector('node[rol = "submapa"]').style({ 'width': 78, 'height': 64, 'font-size': '13px', 'font-weight': 600,
+                                                    'border-width': 4, 'border-style': 'double', 'border-color': '#22d3ee' })
         .selector('node[rol = "acceso"]').style({ 'width': 44, 'height': 44, 'font-size': '10px', 'text-max-width': '84px' })
         .selector('node[rol = "externo"]').style({ 'width': 40, 'height': 40, 'border-color': '#71717a',
                                                    'border-style': 'dashed', 'opacity': 0.75, 'font-size': '9px' })
@@ -2128,6 +2153,7 @@ function decorar(cy) {
         .selector('node[estado = "duplicada"]').style({ 'border-color': '#d946ef', 'border-width': 5,
                                                          'color': () => fondoBlanco ? '#a21caf' : '#f0abfc' })
         .selector('node[estado = "caido"]').style({ 'border-color': '#ef4444', 'border-style': 'dashed', 'opacity': 0.8 })
+        .selector('node[rol = "submapa"][estado = "caido"]').style({ 'border-color': '#ef4444', 'border-style': 'double', 'opacity': 1 })
         .selector('node[?stpRoot]').style({ 'underlay-color': '#facc15', 'underlay-opacity': 0.45, 'underlay-padding': 8,
                                             'underlay-shape': n => n.data('rol') === 'router' ? 'ellipse' : 'round-rectangle',
                                             'font-weight': 700 })
@@ -2138,6 +2164,7 @@ function decorar(cy) {
         .selector('edge[?backup]').style({ 'line-style': 'dashed', 'line-dash-pattern': [5, 5],
                                            'line-color': '#f59e0b', 'opacity': 0.55 })
         .selector('edge[?manual]').style({ 'line-color': '#a78bfa', 'opacity': 0.85 })
+        .selector('edge[?submapa]').style({ 'line-style': 'dashed', 'line-dash-pattern': [10, 4, 2, 4], 'line-color': '#22d3ee', 'width': 2.4, 'opacity': 0.9 })
         .selector('edge[?pormac]').style({ 'line-style': 'dotted', 'line-color': '#60a5fa', 'opacity': 0.85 })
         .selector('edge.ver').style({ 'label': 'data(label)', 'opacity': 1, 'width': 2.6, 'z-index': 10 })
         .selector('node.atenuado, edge.atenuado').style({ 'opacity': 0.12 })
@@ -2184,6 +2211,8 @@ function layoutOrdenado(cy, animar = true) {
     const acceso = accesoTodos.not(sinIp);
     const ancho = Math.min(POR_FILA, Math.max(acceso.length, 1));
     let y = 0;
+    const subs = por('submapa');   // submapas (otras sucursales): fila de arriba, como los sitios en Zabbix
+    if (subs.length) { fila(subs, y, 300); y += 230; }
     if (ext.length) { fila(ext, y, 120); y += 190; }
     fila(routers, y, 260); y += 190;
     fila(dist, y, Math.max(420, (ancho - 1) * X * 0.55)); y += 260;
@@ -2875,9 +2904,22 @@ function arreglarApilados() {
     const cy = TopologyViewer.cy;
     if (cy && estanApilados(cy)) layoutOrdenado(cy, false);
 }
+// Submapas: enlace al mapa de arriba (lo informa datos.php)
+function ponerPadre(r) {
+    const p = r.headers.get('X-Mapa-Padre'), t = decodeURIComponent(r.headers.get('X-Mapa-Padre-Titulo') || p || '');
+    let a = document.getElementById('mapa-padre');
+    if (!p) { if (a) a.remove(); return; }
+    if (!a) {
+        a = document.createElement('a'); a.id = 'mapa-padre'; a.className = 'ctrl-btn';
+        a.style.textDecoration = 'none';
+        const tit = document.getElementById('titulo-mapa'); tit.parentNode.insertBefore(a, tit);
+    }
+    a.href = 'viewer.php?map=' + encodeURIComponent(p);
+    a.textContent = '↑ ' + t; a.title = 'Volver al mapa de arriba: ' + t;
+}
 function cargarDatos(conservar) {
     return cargarPosiciones().then(() => fetch(BASE_URL + 'datos.php?map=' + encodeURIComponent(nombreMapa), { cache: 'no-store', credentials: 'same-origin' })
-        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); ponerPadre(r); return r.json(); })
         .then(data => conservar ? cargarConservando(data) : TopologyViewer.loadTopology(data)));
 }
 

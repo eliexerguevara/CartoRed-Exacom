@@ -50,8 +50,24 @@ foreach ($mapas as $id => &$m) {
     $m['cola'] = isset($en_cola[$id]);
 }
 unset($m);
-$mapas = array_values($mapas);
-usort($mapas, fn($a, $b) => strnatcasecmp($a['titulo'], $b['titulo']));
+// Orden de árbol (como los submapas de Zabbix): cada mapa seguido de sus submapas
+$info = mapas_info();
+foreach ($mapas as $id => &$m) {
+    $m['ruta'] = isset($info[$id]) ? ruta_mapa($id, $info) : [];
+    $m['hijos'] = isset($info[$id]) ? hijos_de($id, $info) : [];
+}
+unset($m);
+$orden = [];
+$poner = function ($id, $nivel) use (&$poner, &$orden, $mapas, $info) {
+    if (!isset($mapas[$id]) || isset($orden[$id])) return;
+    $orden[$id] = $nivel;
+    foreach ($mapas[$id]['hijos'] as $h) $poner($h, $nivel + 1);
+};
+$raices = array_keys(array_filter($mapas, fn($m) => !$m['ruta']));
+usort($raices, fn($a, $b) => strnatcasecmp($mapas[$a]['titulo'], $mapas[$b]['titulo']));
+foreach ($raices as $id) $poner($id, 0);
+foreach ($mapas as $id => $_) $poner($id, 0);   // por si quedara alguno suelto
+$mapas = array_map(fn($id) => $mapas[$id] + ['nivel' => $orden[$id]], array_keys($orden));
 $flash = $_SESSION['flash'] ?? ''; $flash_err = $_SESSION['flash_err'] ?? '';
 unset($_SESSION['flash'], $_SESSION['flash_err']);
 $csrf = $_SESSION['csrf'];
@@ -75,6 +91,12 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
   .mapa { display: flex; flex-direction: column; }
   .mapa.corre { border-color: #1e3a8a; }
   .mapa.nuevo { border-style: dashed; border-color: #3a4150; background: #14171d; }
+  .mapa.sub { border-left: 4px solid #0e7490; }
+  .ruta { font-size: 12px; color: var(--sub); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .ruta a { color: var(--sub2); }
+  .submapas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+  .submapas a { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; border: 1px solid #155e75; color: #67e8f9; text-decoration: none; }
+  .submapas a:hover { background: #083344; }
   .comp { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: #232833; gap: 2px; }
   .comp span { display: block; height: 10px; }
   .ley { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--sub); }
@@ -100,7 +122,7 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
 <?php menu('mapas'); ?>
 <main class="pagina">
   <div class="titulo">
-    <div><h1>Mapas</h1><p class="sub" style="margin:4px 0 0;font-size:15px">Cada mapa tiene su propia lista de hosts y se actualiza por separado.</p></div>
+    <div><h1>Mapas</h1><p class="sub" style="margin:4px 0 0;font-size:15px">Cada mapa tiene su propia lista de hosts y se actualiza por separado. Los submapas (otra sucursal o sitio) aparecen debajo de su mapa.</p></div>
     <div class="acciones">
       <label style="display:flex;align-items:center;gap:8px;height:42px;padding:0 12px;border-radius:8px;border:1px solid var(--borde2);background:var(--panel);color:var(--sub)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -118,16 +140,21 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
     $e = $m['estado']; $res = $m['res'];
     $corre = $m['cola'] || ($e['estado'] ?? '') === 'ejecutando';
     $nucleo = count(array_filter($m['hosts'], fn($x) => in_array($x['tipo'] ?? '', ['router', 'switch'], true)));
-    $idj = h(json_encode($m['id'])); $nombre_js = h(json_encode($m['titulo'])); ?>
-    <article class="tarjeta mapa<?= $corre ? ' corre' : '' ?><?= !$res ? ' nuevo' : '' ?>" data-nombre="<?= h(mb_strtolower($m['titulo'] . ' ' . $m['id'])) ?>"
+    $idj = h(json_encode($m['id'])); $nombre_js = h(json_encode($m['titulo']));
+    $agrupa = !$res && $m['hijos'];   // mapa sin hosts que solo agrupa submapas
+    $tit_ruta = implode(' ', array_map(fn($a) => $info[$a]['titulo'], $m['ruta'])); ?>
+    <article class="tarjeta mapa<?= $corre ? ' corre' : '' ?><?= !$res && !$agrupa ? ' nuevo' : '' ?><?= $m['ruta'] ? ' sub' : '' ?>" data-nombre="<?= h(mb_strtolower($m['titulo'] . ' ' . $m['id'] . ' ' . $tit_ruta)) ?>"
              data-id="<?= h($m['id']) ?>" data-corre="<?= $corre ? '1' : '' ?>">
       <div class="cuerpo" style="display:flex;flex-direction:column;gap:14px;flex:1">
+        <?php if ($m['ruta']): ?><div class="ruta"><span>Submapa de</span>
+          <?php foreach ($m['ruta'] as $i => $a): ?><?= $i ? '<span aria-hidden="true">›</span>' : '' ?><a href="viewer.php?map=<?= urlencode($a) ?>"><?= h($info[$a]['titulo']) ?></a><?php endforeach; ?></div><?php endif; ?>
         <div style="display:flex;align-items:center;gap:10px">
           <h2 style="margin:0;font-size:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis"><?= h($m['titulo']) ?></h2>
           <span style="margin-left:auto" class="estado-pill">
           <?php if ($corre): ?><span class="pill run"><span class="p"></span><?= ($e['estado'] ?? '') !== 'ejecutando' ? 'En cola' : 'Actualizando' ?></span>
           <?php elseif (($e['estado'] ?? '') === 'error'): ?><span class="pill err"><span class="p"></span>Error al actualizar</span>
           <?php elseif ($res): ?><span class="pill ok"><span class="p"></span>Actualizado</span>
+          <?php elseif ($agrupa): ?><span class="pill ok"><span class="p"></span>Agrupa submapas</span>
           <?php else: ?><span class="pill warn">Sin publicar</span><?php endif; ?></span>
         </div>
         <?php if ($corre): ?><div class="barra-av" aria-hidden="true"><div></div></div><?php endif; ?>
@@ -147,6 +174,8 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
             <?php if ($corre): ?>Leyendo los equipos…
             <?php elseif (($e['estado'] ?? '') === 'error'): ?>Falló la última actualización (<?= h(hace($e['fin'] ?? $e['inicio'] ?? '')) ?>). Revisa el historial en Hosts.
             <?php else: ?>Actualizado <?= h(hace($e['fin'] ?? $m['fecha'])) ?><?= !empty($e['inicio']) && !empty($e['fin']) && duracion($e['inicio'], $e['fin']) ? ' · tardó ' . duracion($e['inicio'], $e['fin']) : '' ?><?php endif; ?><?= !empty($m['auto']) ? ' · automático cada ' . (int)$m['auto'] . ' min' : '' ?></p>
+        <?php elseif ($agrupa): ?>
+          <p class="sub" style="margin:0;font-size:14px">Mapa sin hosts propios: muestra sus submapas con su estado. Si quieres, agrégale el router central en Hosts.</p>
         <?php else: ?>
           <ol class="pasos">
             <li class="si"><span class="c">✓</span>Mapa creado</li>
@@ -155,8 +184,10 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
           </ol>
         <?php endif; ?>
 
+        <?php if ($m['hijos']): ?><div class="submapas"><span class="sub">Submapas:</span>
+          <?php foreach ($m['hijos'] as $hm): ?><a href="viewer.php?map=<?= urlencode($hm) ?>"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 7V4h14v12h-4"/></svg><?= h($info[$hm]['titulo']) ?></a><?php endforeach; ?></div><?php endif; ?>
         <div class="acciones" style="margin-top:auto">
-          <?php if ($res): ?><a class="btn prim" style="flex:1;height:44px" href="viewer.php?map=<?= urlencode($m['id']) ?>">Abrir mapa</a>
+          <?php if ($res || $agrupa): ?><a class="btn prim" style="flex:1;height:44px" href="viewer.php?map=<?= urlencode($m['id']) ?>">Abrir mapa</a>
             <a class="btn" style="height:44px" href="plano.php?map=<?= urlencode($m['id']) ?>" title="Árbol con puertos, zonas (racks), plano de fondo y líneas con quiebres">Plano</a><?php endif; ?>
           <?php if ($m['web']): ?>
             <a class="btn" style="height:44px<?= !$res ? ';flex:1;border-color:var(--acento);color:#93c5fd;font-weight:600' : '' ?>" href="admin.php?mapa=<?= urlencode($m['id']) ?>"><?= $res ? 'Hosts' : 'Agregar hosts' ?></a>
@@ -167,6 +198,8 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
               <div class="lista">
                 <button type="button" onclick="renombrar(<?= $idj ?>, <?= $nombre_js ?>)">Cambiar nombre</button>
+                <button type="button" onclick="location.href='nuevo.php?padre=<?= urlencode($m['id']) ?>'">Crear submapa</button>
+                <button type="button" onclick="location.href='admin.php?mapa=<?= urlencode($m['id']) ?>#opciones'">Mover a otro mapa…</button>
                 <button type="button" onclick="location.href='admin.php?mapa=<?= urlencode($m['id']) ?>#opciones'">Opciones del mapa</button>
                 <button type="button" class="peligro" onclick="eliminar(<?= $idj ?>, <?= $nombre_js ?>)">Eliminar mapa</button>
               </div></details>
@@ -198,7 +231,7 @@ function renombrar(id, actual) {
   if (t && t.trim() && t.trim() !== actual) enviar('renombrar_mapa', id, t.trim());
 }
 function eliminar(id, nombre) {
-  if (confirm(`¿Eliminar el mapa "${nombre}"? Se borra el mapa publicado y su orden guardado. Los hosts siguen en la lista. No se puede deshacer.`)) enviar('eliminar_mapa', id);
+  if (confirm(`¿Eliminar el mapa "${nombre}"? Se borra el mapa publicado y su orden guardado. Los hosts siguen en la lista y sus submapas pasan al mapa de arriba. No se puede deshacer.`)) enviar('eliminar_mapa', id);
 }
 async function actualizar(b, id) {
   b.disabled = true;

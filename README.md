@@ -39,6 +39,12 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   IP (por ARP) y equipo del mapa. La página **Tablas MAC** busca por MAC, IP, equipo o VLAN y marca en qué puerto
   está conectado cada equipo (el que lo ve con menos MAC). Un equipo que quedó sin ningún enlace se conecta a ese
   puerto con una línea punteada azul ("deducido por tabla MAC").
+- **Submapas** (como en Zabbix): un mapa puede estar dentro de otro (ej. "SDLM Fisherton" dentro de "SDLM"). Cada
+  submapa tiene sus propios hosts y se escanea por separado (solo ese sitio físico, con su propio proxy si hace
+  falta). El mapa de arriba lo muestra como un ícono con su estado (equipos y cuántos no responden, en rojo si hay
+  problemas) que lleva a ese mapa, y opcionalmente unido por una línea (VPN, fibra o radio) al equipo donde se
+  conecta esa sucursal. Se elige al crear el mapa ("Dentro del mapa") o en **Opciones → Ubicación**. Un mapa de
+  arriba puede no tener hosts y solo agrupar submapas. Visor y Plano tienen el botón **↑** para volver.
 - **Sin equipos repetidos**: los vecinos LLDP / MNDP / CDP con el mismo nombre y la misma versión son un solo
   equipo (las otras IPs quedan en "Otras IPs"), aunque sus interfaces tengan MAC distintas.
 - **Visor**: menú **Tipos** (ocultar routers, switches, antenas, OLT…), menú **Datos** (IP, RSTP, marca),

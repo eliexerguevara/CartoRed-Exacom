@@ -11,6 +11,9 @@ foreach (glob(BASE_W . '/mapas/*.json') ?: [] as $f) {
     $titulos[basename($f, '.json')] = trim($c['titulo'] ?? '') ?: basename($f, '.json');
 }
 natcasesort($titulos);
+$info = mapas_info();
+$padre_pedido = (string)($_GET['padre'] ?? '');
+if (!isset($info[$padre_pedido])) $padre_pedido = '';
 $flash_err = $_SESSION['flash_err'] ?? ''; unset($_SESSION['flash_err']);
 $NT = ['router' => 'Router', 'switch' => 'Switch', 'acceso' => 'Acceso', 'otro' => 'Otro'];
 $J = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
@@ -68,6 +71,18 @@ $J = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPE
         <label class="campo" for="titulo">Nombre del mapa</label>
         <input id="titulo" name="titulo" required maxlength="60" placeholder="ej: Cámaras sede norte" style="height:46px;font-size:15px;margin-top:-8px">
         <p class="sub" style="margin:0;font-size:13px">Dirección del mapa: <span class="mono" id="dir" style="color:var(--sub2)">viewer.php?map=…</span></p>
+        <?php if ($info): ?>
+        <label class="campo" style="max-width:460px">Dentro del mapa (submapa)
+          <select name="padre" id="padre">
+            <option value="">Ninguno: es un mapa principal</option>
+            <?php foreach ($info as $id_p => $x): $pref = implode(' › ', array_map(fn($a) => $info[$a]['titulo'], ruta_mapa($id_p, $info))); ?>
+              <option value="<?= h($id_p) ?>" <?= $id_p === $padre_pedido ? 'selected' : '' ?>><?= h(($pref ? "$pref › " : '') . $x['titulo']) ?></option>
+            <?php endforeach; ?>
+          </select>
+          <span class="sub" style="font-weight:400;font-size:13px">Para otra sucursal o sitio físico (ej. "SDLM Fisherton" dentro de "SDLM"):
+            tiene sus propios hosts y se escanea por separado; el mapa de arriba lo muestra como un ícono con su estado.
+            Un mapa de arriba puede quedar sin hosts, solo agrupando submapas.</span></label>
+        <?php endif; ?>
       </section>
 
       <section class="tarjeta paso">

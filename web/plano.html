@@ -86,6 +86,7 @@ aside ul{padding-left:18px;margin:6px 0}
 <body>
 <header class="bar">
   <a class="btn" href="index.php" title="Ver todos los mapas">&larr; Mapas</a>
+  <a class="btn" id="aPadre" href="#" hidden></a>
   <a class="btn" id="aVisor" href="#" title="Volver al visor de este mapa">Visor</a>
   <span class="brand">Plano</span>
   <select id="mapSel" class="btn" title="Mapa" style="display:none"></select>
@@ -164,10 +165,11 @@ const VENDORS={
   huawei:{n:'Huawei / ZTE',f:'#fde8e8',s:'#9b1c1c',re:/huawei|\bzte\b|fiberhome/i},
   hikvision:{n:'Hikvision',f:'#e5e7eb',s:'#4b5563',re:/hikvision|ezviz/i},
   servidor:{n:'Servidores',f:'#efe7fb',s:'#7e22ce',re:/supermicro|vmware|dell|intel/i},
+  submapa:{n:'Submapa (sucursal)',f:'#d5f2f7',s:'#0e7490',re:null},
   vpn:{n:'VPN / sedes',f:'#fdf3c8',s:'#b8962a',re:/\bvpn\b|eoip|l2tp|sedes/i},
   otro:{n:'Otro',f:'#eeeeee',s:'#808080',re:null},
 };
-const TYPES={router:'Router',switch:'Switch',acceso:'Switch de acceso',olt:'OLT',ap:'Antena / access point',servidor:'Servidor',nube:'Nube / VPN',otro:'Otro'};
+const TYPES={router:'Router',switch:'Switch',acceso:'Switch de acceso',olt:'OLT',ap:'Antena / access point',servidor:'Servidor',nube:'Nube / VPN',submapa:'Submapa (sucursal)',otro:'Otro'};
 const KINDS={ok:'Confirmado desde los dos equipos',one:'Visto desde un solo lado',backup:'Respaldo RSTP',manual:'Enlace manual',mac:'Deducido por tabla MAC',vpn:'Túnel VPN',wifi:'Inalámbrico (mesh / radio)'};
 const ZCOLORS=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2','#64748b'];
 const DIAG_CSS=`
@@ -228,6 +230,12 @@ function parseTopo(j){
     if(!own||!d) return n;
     n._own=true;
     const m=d.metadata||{};
+    if(m.tipo==='submapa'){   // otra sucursal: ícono con su estado, un clic lleva a su Plano
+      Object.assign(n,{submapa:m.submapa,label:'▸ '+(m.titulo||m.submapa),type:'submapa',vendor:'submapa',noSnmp:false,
+        model:`${m.equipos||0} equipos`+(m.hijos?` · ${m.hijos} submapa${m.hijos>1?'s':''}`:''),
+        info:/error/.test(m.estado||'')?'Error al actualizar (caído)':m.caidos?`${m.caidos} caídos (sin respuesta)`:/sin publicar/.test(m.estado||'')?'Sin publicar':'Todo responde'});
+      return n;
+    }
     if(d.ip) n.ip=d.ip;
     if(d.platform) n.model=d.platform;
     if(d.vendor) n.vendorName=d.vendor;
@@ -262,13 +270,14 @@ function parseTopo(j){
         if(p.rstp==='respaldo'||/respaldo RSTP/.test(JSON.stringify(c))) r.backup=true;
         if(p.manual) r.manual=true;
         if(p.por_mac) r.mac=true;
+        if(p.submapa) r.sub=p.tipo_enlace||'otro';
       }
     }
   }
   for(const [k,r] of seen){
     const [a,pa,b,pb]=k.split('\u0001');
     if(a===b) continue;
-    links.push({a,pa,b,pb,kind:r.backup?'backup':r.manual?'manual':r.mac?'mac':(r.sides.size>=2?'ok':'one')});
+    links.push({a,pa,b,pb,kind:r.sub?({vpn:'vpn',radio:'wifi'}[r.sub]||'ok'):r.backup?'backup':r.manual?'manual':r.mac?'mac':(r.sides.size>=2?'ok':'one')});
   }
   for(const n of Object.values(nodes)){ if(!n._own) n.noSnmp=true; delete n._own; }
   if(!Object.keys(nodes).length) throw new Error('El mapa no tiene equipos');
@@ -283,6 +292,7 @@ function vendorOf(n){
 }
 function typeOf(n){
   if(n.typeOv&&TYPES[n.typeOv]) return n.typeOv;
+  if(n.submapa) return 'submapa';
   const t=[n.vendorName,n.model,n.label].filter(Boolean).join(' ');
   if(/ubiquiti|\bubnt\b|mimosa|airos|airmax|airfiber|litebeam|nanobeam|powerbeam|nanostation|\bLTU\b|\buap|\bu6/i.test(t)&&!/edge\s?switch|edge\s?router|\bUSW\b|unifi\s?switch/i.test(t)) return 'ap';
   if(/supermicro|proliant|vmware|esxi/i.test(t)&&!/switch/i.test(t)) return 'servidor';
@@ -491,6 +501,7 @@ const pathD=p=>'M'+p.map(q=>`${q.x.toFixed(1)},${q.y.toFixed(1)}`).join('L');
 
 /* ================== render ================== */
 const ICONS={
+  submapa:c=>`<rect x="4" y="1" width="11" height="9" rx="1.2" fill="none" stroke="${c}" stroke-width="1.2" opacity=".6"/><rect x="1" y="5" width="11" height="10" rx="1.2" fill="#fff" stroke="${c}" stroke-width="1.5"/><path d="M3.8 8.5h5.4M3.8 8.5l2.7 4M9.2 8.5l-2.7 4" stroke="${c}" stroke-width="1.1" fill="none"/><circle cx="3.8" cy="8.5" r="1.1" fill="${c}"/><circle cx="9.2" cy="8.5" r="1.1" fill="${c}"/><circle cx="6.5" cy="12.5" r="1.1" fill="${c}"/>`,
   router:c=>`<circle cx="8" cy="8" r="7" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M8 3v10M3 8h10M8 3l-2 2M8 3l2 2M8 13l-2-2M8 13l2-2M3 8l2-2M3 8l2 2M13 8l-2-2M13 8l-2 2" stroke="${c}" stroke-width="1.2" fill="none"/>`,
   switch:c=>`<rect x="0.5" y="3" width="15" height="10" rx="2" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M4 6.5h8M10 5l2 1.5-2 1.5M12 9.5H4M6 8l-2 1.5L6 11" stroke="${c}" stroke-width="1.2" fill="none"/>`,
   ap:c=>`<circle cx="8" cy="12" r="1.7" fill="${c}"/><path d="M4.5 9a5 5 0 0 1 7 0M2 6.3a8.6 8.6 0 0 1 12 0" stroke="${c}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
@@ -518,6 +529,8 @@ function nodeSVG(n,b,isSel){
 function edgeLabelLines(e,r){
   if(e.label!=null&&e.label!=='') return String(e.label).split('\n');
   if(e.kind==='wifi'&&!e.ports.some(p=>p[0]||p[1])) return ['mesh (WiFi)'];
+  if(M.nodes[e.a]&&M.nodes[e.b]&&(M.nodes[e.a].submapa||M.nodes[e.b].submapa))   // hacia un submapa: solo el texto del enlace (VPN…)
+    return e.ports.map(p=>p[0]||p[1]).filter(Boolean);
   return e.ports.filter(p=>p[0]||p[1]).map(p=>r.flip?`${p[1]||'?'} \u2194 ${p[0]||'?'}`:`${p[0]||'?'} \u2194 ${p[1]||'?'}`);
 }
 function edgeSVG(e,isSel){
@@ -808,6 +821,7 @@ function insertWp(e,g,p){
 function abrirEquipo(id){
   const n=M.nodes[id];
   if(!n) return;
+  if(n.submapa){location.href='plano.php?map='+encodeURIComponent(n.submapa);return}   // entrar al submapa
   if(n.manual){select('node',id);toast('Equipo manual del plano: se edita en el panel de la derecha.');return}
   const f=$('#ifEquipo');
   f.src='viewer.php?map='+encodeURIComponent(MAP)+'&equipo='+encodeURIComponent(id)+'&embebido=1';
@@ -850,7 +864,9 @@ function renderPanel(){
   }else if(sel&&sel.t==='node'&&M.nodes[sel.id]){
     const n=M.nodes[sel.id];
     h+=`<h3>${esc(n.label)}</h3><div class="sub">${esc(TYPES[n.ty])} · ${esc(VENDORS[n.v].n)}${n.manual?' · manual':''}</div>`;
-    if(!n.manual) h+=`<div class="row" style="margin-top:0"><button class="btn on" data-a="equipo" style="flex:1">Editar equipo…</button></div>
+    if(n.submapa) h+=`<div class="row" style="margin-top:0"><button class="btn on" data-a="equipo" style="flex:1">Abrir submapa →</button></div>
+      <div class="hint" style="margin-top:8px;padding-top:0;border:0">Otra sucursal o sitio con sus propios hosts (se escanea por separado). Dónde se conecta y con qué tipo de enlace se elige en las <b>Opciones</b> del submapa, en Hosts.</div>`;
+    else if(!n.manual) h+=`<div class="row" style="margin-top:0"><button class="btn on" data-a="equipo" style="flex:1">Editar equipo…</button></div>
       <div class="hint" style="margin-top:8px;padding-top:0;border:0">Abre la ventana del equipo (datos, <b>Config</b> para guardarlo como host, ocultar, actualizar). También con doble clic.</div>
       <label style="margin-top:14px;font-weight:600;color:var(--text)">Solo cómo se ve en este plano</label>`;
     h+=fld('Nombre visible','label',n.label,dis)+fld('IP','ip',n.ip,dis)+fld('Modelo / plataforma','model',n.model,dis)+fld('Detalle (STP, estado…)','info',n.info,dis);
@@ -862,7 +878,7 @@ function renderPanel(){
     const nb=M.edges.filter(e=>e.a===n.id||e.b===n.id);
     if(nb.length) h+=`<div class="hint"><b>Conexiones (${nb.length})</b><ul>${nb.map(e=>{const o=e.a===n.id?e.b:e.a;const ps=e.ports.map(p=>e.a===n.id?`${p[0]||'?'} → ${p[1]||'?'}`:`${p[1]||'?'} → ${p[0]||'?'}`).join(', ');return `<li>${esc(M.nodes[o].label)} <span style="color:var(--muted)">${esc(ps)}</span></li>`}).join('')}</ul></div>`;
     if(nb.some(e=>e.kind==='mac')) h+=`<div class="hint">La línea punteada azul se dedujo de las <b>tablas MAC</b>: es el puerto del switch donde se ve la MAC de este equipo con menos MAC aprendidas. Si está mal, bloqueá ese puerto o dibujá un enlace manual desde Hosts.</div>`;
-    if(!n.manual) h+=`<div class="row"><a class="btn" style="flex:1;text-align:center;text-decoration:none" href="macs.php?mapa=${encodeURIComponent(MAP)}&q=${encodeURIComponent(n.ip||n.label)}" target="_blank" rel="noopener">Ver en Tablas MAC</a></div>`;
+    if(!n.manual&&!n.submapa) h+=`<div class="row"><a class="btn" style="flex:1;text-align:center;text-decoration:none" href="macs.php?mapa=${encodeURIComponent(MAP)}&q=${encodeURIComponent(n.ip||n.label)}" target="_blank" rel="noopener">Ver en Tablas MAC</a></div>`;
   }else if(sel&&sel.t==='link'&&M.edges.find(e=>e.id===sel.id)){
     const e=M.edges.find(e=>e.id===sel.id);
     h+=`<h3>Enlace</h3><div class="sub">${esc(M.nodes[e.a].label)} \u2194 ${esc(M.nodes[e.b].label)}</div>`;
@@ -1096,6 +1112,9 @@ async function leerTopo(){
   if(r.status===401){irAlLogin();throw new Error('sesión vencida')}
   if(r.status===404) return null;
   if(!r.ok) throw new Error('HTTP '+r.status);
+  const pd=r.headers.get('X-Mapa-Padre'),a=$('#aPadre');   // submapa: botón al mapa de arriba
+  if(pd){const tt=decodeURIComponent(r.headers.get('X-Mapa-Padre-Titulo')||pd);a.hidden=false;a.textContent='↑ '+tt;a.title='Mapa de arriba: '+tt;a.href='plano.php?map='+encodeURIComponent(pd)}
+  else a.hidden=true;
   const t=parseTopo(await r.json());
   const lm=r.headers.get('Last-Modified');
   t._fecha=lm?new Date(lm).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'';
