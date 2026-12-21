@@ -610,7 +610,8 @@ foreach (array_unique(array_merge($mapa ? [$mapa] : [], $lista_mapas)) as $pm) {
         if (!$nd) continue;
         $md = $nd['metadata'] ?? [];
         $snmp = $md['snmp'] ?? [];
-        $info = ['nodo' => $nombre, 'snmp' => ($snmp['version'] ?? '-') !== '-' ? 'ok' : 'no',
+        // PHP convierte en número la clave de un equipo llamado solo con dígitos (p. ej. "123"): se vuelve a texto
+        $info = ['nodo' => (string)$nombre, 'snmp' => ($snmp['version'] ?? '-') !== '-' ? 'ok' : 'no',
                  'estado' => $md['estado'] ?? ((($md['discovered_via'] ?? '') === 'snmp') ? 'SNMP ok (recorrido)' : ''),
                  'version' => $snmp['version'] ?? '', 'community' => $snmp['community'] ?? '',
                  'mac' => ($md['mac'] ?? '') !== '' && ($md['mac'] ?? '') !== '-' ? $md['mac'] : ($md['mac_base'] ?? ''),
@@ -1080,6 +1081,8 @@ const CSRF = <?= json_encode($csrf) ?>, MAPA = <?= json_encode($mapa) ?>;
 const HOSTS = <?= json_encode($hosts, $J) ?>;
 const TITULOS = <?= json_encode((object)$titulos, $J) ?>;
 const DISP = <?= json_encode((object)$disp, $J) ?>;
+// Comparación de nombres a prueba de nombres numéricos o vacíos
+const cmpNombre = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'es', { numeric: true });
 const DESC = <?= json_encode($descubiertos, $J) ?>;
 const OCULTOS = <?= json_encode(array_values($cfg['ocultos'] ?? []), $J) ?>;
 const ENLACES = <?= json_encode($enlaces, $J) ?>;
@@ -1111,7 +1114,7 @@ function equiposEnlazables() {
   const r = new Map();
   HOSTS.forEach(h => r.set(h.ip, { ip: h.ip, nombre: h.nombre, host: true }));
   Object.entries(DISP).forEach(([ip, d]) => { if (!r.has(ip)) r.set(ip, { ip, nombre: d.nodo, host: false }); });
-  return [...r.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
+  return [...r.values()].sort((a, b) => cmpNombre(a.nombre, b.nombre));
 }
 function nombreDe(ip) { const h = HOSTS.find(x => x.ip === ip); return h ? h.nombre : (DISP[ip] ? DISP[ip].nodo : ip); }
 function opcionesPuerto(ip) { const inv = PUERTOS[ip]; return inv ? inv.puertos.filter(p => !p.logico).map(p => p.nombre) : []; }
@@ -1226,7 +1229,7 @@ function pintar() {
   base.forEach(({ h }) => cuenta[disponibilidad(h.ip)]++);
   $('k-todos').textContent = base.length; $('k-ok').textContent = cuenta.ok; $('k-no').textContent = cuenta.no; $('k-sin').textContent = cuenta.sin;
   const filas = base.filter(({ h }) => !filtroDisp || disponibilidad(h.ip) === filtroDisp)
-    .sort((a, b) => a.h.nombre.localeCompare(b.h.nombre, 'es', { numeric: true }));
+    .sort((a, b) => cmpNombre(a.h.nombre, b.h.nombre));
   $('tbody').innerHTML = filas.map(({ h, i, d }) => {
     const ms = (h.mapas || []).filter(m => TITULOS[m]), tv = tipoVisual(h), e = estadoHost(h), m = selec.has(h.ip);
     return `<tr class="${m ? 'marcado' : ''}">
