@@ -52,6 +52,9 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   problemas) que lleva a ese mapa, y opcionalmente unido por una línea (VPN, fibra o radio) al equipo donde se
   conecta esa sucursal. Se elige al crear el mapa ("Dentro del mapa") o en **Opciones → Ubicación**. Un mapa de
   arriba puede no tener hosts y solo agrupar submapas. Visor y Plano tienen el botón **↑** para volver.
+  Cada mapa muestra solo lo suyo: al actualizarlo se quitan los equipos de sus submapas y de sus mapas hermanos
+  (sus hosts y lo que esos mapas descubrieron desde sus hosts, por IP, MAC o nombre), junto con lo que solo se veía
+  a través de ellos. Los hosts del propio mapa nunca se quitan.
 - **Sin equipos repetidos**: los vecinos LLDP / MNDP / CDP con el mismo nombre y la misma versión son un solo
   equipo (las otras IPs quedan en "Otras IPs"), aunque sus interfaces tengan MAC distintas.
 - **Visor**: menú **Tipos** (ocultar routers, switches, antenas, OLT…), menú **Datos** (IP, RSTP, marca),
