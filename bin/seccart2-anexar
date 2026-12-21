@@ -443,9 +443,10 @@ def tipo_conexion(la, lb):
     return "eth"
 
 
-def separar_indirectos(mapa, nucleo):
+def separar_indirectos(mapa, nucleo, costo=None):
     """Devuelve {(a, b): motivo} con los pares (ordenados) que NO son cable directo. No modifica el mapa.
-    nucleo: nodos con tabla de vecinos propia (routers/switches recorridos)."""
+    nucleo: nodos con tabla de vecinos propia (routers/switches recorridos).
+    costo(n, x, px): MACs aprendidas en el puerto px de x si ahi se ve la MAC de n (tabla de MAC), o None."""
     # avistamientos fisicos: (A, puertoA, B, puertoB); cada conexion se ve desde los dos lados
     pares = {}
     for a, d in mapa.items():
@@ -543,6 +544,37 @@ def separar_indirectos(mapa, nucleo):
             otro = ganadores[0][0] if ganadores[0][1] == y else ganadores[0][1]
             for k in ks - set(ganadores):
                 indirectos[k] = f"a través de otro equipo: {y} {py} está conectado directo con {otro}"
+    # 4) un puerto es un solo cable: un equipo sin tabla de vecinos propia (telefono IP, camara, PC, AP...) que
+    #    aparece por el MISMO puerto suyo en varios switches esta enchufado en uno solo; los demas lo ven porque
+    #    su anuncio LLDP atraviesa switches que lo reenvian. Queda el puerto donde su MAC se ve con menos MAC
+    #    aprendidas (tabla de MAC); si no hay tabla, el puerto con menos vecinos LLDP (un troncal ve a muchos).
+    def puerto_propio(p):
+        p = re.sub(r"\s*\(respaldo RSTP\)$", "", (p or "").strip())
+        if not p or SIN_PUERTO.match(miembro(p)) or VLAN.match(miembro(p)) or TUNEL.match(miembro(p)) or es_logica(p):
+            return None
+        return re.sub(r"\s+", " ", p).lower()
+    por_puerto = {}
+    for k, cs in pares.items():
+        for a, la, b, lb in cs:
+            if b in nucleo:
+                continue
+            pb = puerto_propio(lb)
+            if pb:
+                por_puerto.setdefault((b, pb), {}).setdefault(a, la)
+    for (n, pn), vistos in por_puerto.items():
+        cand = [(x, px) for x, px in vistos.items() if tuple(sorted((x, n))) not in indirectos]
+        if len(cand) < 2:
+            continue
+        def orden(c):
+            x, px = c
+            cst = costo(n, x, px) if costo else None
+            vec = len(occ.get((x, puerto_fisico(px)), ())) if puerto_fisico(px) else 99
+            return (cst is None, cst if cst is not None else 0, vec, x)
+        x0, p0 = min(cand, key=orden)
+        for x, px in cand:
+            if x != x0:
+                indirectos[tuple(sorted((x, n)))] = (f"a través de otro equipo: {n} tiene un solo puerto ({pn}) "
+                                                     f"y está conectado directo en {x0} {p0}")
     return indirectos
 
 
@@ -1528,7 +1560,24 @@ def main():
         d.get("peers", {}).pop(n_, None)
     # Enlaces que no son cable directo: se marcan "indirecto" (el visor los muestra solo al buscar una VLAN)
     nodos_nucleo = {nodo_de_ip[h] for h in nucleo if nodo_de_ip.get(h) in mapa}
-    indirectos = separar_indirectos(mapa, nodos_nucleo)
+    # tabla de MAC por puerto, para elegir donde esta enchufado un equipo que se ve desde varios switches
+    mac_en = {}
+    for host, filas_h in fdb_tabla.items():
+        nsw = nodo_de_ip.get(host)
+        if nsw:
+            for mac, _, pto in filas_h:
+                mac_en.setdefault((nsw, puerto_fisico(pto) or pto.lower()), set()).add(mac)
+
+    def costo_mac(n, x, px):
+        nd = (mapa.get(n) or {}).get("node_details") or {}
+        md = nd.get("metadata") or {}
+        macs = {str(md.get(k, "")).lower() for k in ("mac", "mac_base")}
+        for ipx in [nd.get("ip")] + list(md.get("otras_ips") or []):
+            if ipx and ip_mac.get(ipx):
+                macs.add(ip_mac[ipx])
+        en = mac_en.get((x, puerto_fisico(px) or (px or "").lower()))
+        return len(en) if en and macs & en else None
+    indirectos = separar_indirectos(mapa, nodos_nucleo, costo_mac)
     for (x, y), motivo in indirectos.items():
         for a_, b_ in ((x, y), (y, x)):
             p = mapa.get(a_, {}).get("peers", {}).get(b_)
