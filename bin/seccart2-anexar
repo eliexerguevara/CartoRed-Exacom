@@ -306,8 +306,8 @@ def separar_indirectos(mapa, nucleo):
     pares = {}
     for a, d in mapa.items():
         for b, p in d.get("peers", {}).items():
-            if p.get("manual") or b not in mapa or b == a:
-                continue
+            if p.get("manual") or p.get("por_mac") or b not in mapa or b == a:
+                continue   # manuales y deducidos por tabla de MAC: no son avistamientos LLDP
             k = tuple(sorted((a, b)))
             for cn in p.get("connections", []):
                 if not cn or len(cn) < 2:
@@ -543,6 +543,7 @@ def main():
     macs_puerto = {}        # host -> {nombre de puerto: MACs aprendidas}
     vlans_puerto = {}       # host -> {puerto: {vid: MACs}}  (tabla Bridge > Hosts: el indice empieza por el VID)
     pvid_puerto = {}        # host -> {puerto: VLAN nativa (PVID)}
+    fdb_tabla = {}          # host -> [(mac, vlan, puerto)]: tabla de MAC completa (se guarda y ubica equipos sueltos)
     for host in nucleo:
         ifname = ifnames[host] = walk(host, comm(host), ".1.3.6.1.2.1.31.1.1.1.1")
         bp2if = walk(host, comm(host), ".1.3.6.1.2.1.17.1.4.1.2")
@@ -565,6 +566,10 @@ def main():
         vlans_puerto[host] = {nombre_bp(p): c for p, c in por_vid.items()}
         pvid_puerto[host] = {nombre_bp(p): v for p, v in walk(host, comm(host), ".1.3.6.1.2.1.17.7.1.4.5.1.1").items()
                              if v.isdigit() and 0 < int(v) < 4095}
+        fdb_tabla[host] = [(mac, (k.split(".")[0] if k.split(".")[0].isdigit() and 0 < int(k.split(".")[0]) < 4095 else ""),
+                            nombre_bp(port))
+                           for k, port in fdb.items() if len(k.split(".")) >= 7
+                           for mac in [":".join(f"{int(x):02x}" for x in k.split(".")[1:7])]]
         for mac, port in filas:
             if mac in mac_a_ip:
                 vistos[mac_a_ip[mac]].append({"equipo": host_a_nombre.get(host, host),
@@ -810,10 +815,11 @@ def main():
                                                       if not es_generico(v["sysname"]) else "")
             v["fuente"] = fuente_por_mac.get(v["mac_r"], "IP neighbor") if v["ip_r"] else ""
 
-    # tercera pasada: un router anuncia una IP y una MAC por cada interfaz (fisica, VLAN, EoIP...). Si varios
-    # vecinos tienen el mismo nombre (no generico), descripciones compatibles (misma version y fecha, aunque LLDP y
-    # MNDP las escriban distinto) y sus MAC fisicas son del mismo equipo,
-    # son un solo equipo: todos usan la IP mas confiable y el resto queda como "otras IPs".
+    # tercera pasada: un router anuncia una IP y una MAC por cada interfaz (fisica, VLAN, EoIP, tuneles...). Si
+    # varios vecinos tienen el mismo nombre (no generico) y descripciones compatibles (misma version y fecha,
+    # aunque LLDP y MNDP las escriban distinto), son un solo equipo: todos usan la IP mas confiable y el resto
+    # queda como "otras IPs". No se compara la MAC: un mismo router tiene MAC de lotes distintos (puertos, SFP,
+    # placas) y por tuneles o enlaces ruteados la MAC que se ve es la del equipo intermedio.
     def mac_fisica(m):   # MAC universal (no virtual): bit "localmente administrada" en 0
         n = mac_int(m) if m else None
         return n if n and not (n >> 40) & 0x02 else None   # 00:00:00:00:00:00 no cuenta
@@ -825,9 +831,8 @@ def main():
     for sysn, vs in por_nombre.items():
         if len({v["ip_r"] for v in vs}) < 2:
             continue
-        fisicas = sorted({f for f in (mac_fisica(v["mac_r"]) for v in vs) if f is not None})
-        if not descs_compatibles([v["sysdesc"] for v in vs]) or (fisicas and fisicas[-1] - fisicas[0] > 256):
-            continue   # mismo nombre pero otro modelo, o MAC de equipos distintos: no se juntan
+        if not descs_compatibles([v["sysdesc"] for v in vs]):
+            continue   # mismo nombre pero otra version u otro modelo: son equipos distintos
         mejor = min(vs, key=lambda v: (rango_fuente.get(v["fuente"], 3), mac_fisica(v["mac_r"]) is None, v["ip_r"]))
         otras = sorted({v["ip_r"] for v in vs} - {mejor["ip_r"]}, key=lambda x: ipaddress.ip_address(x))
         for v in vs:
@@ -885,10 +890,34 @@ def main():
         g = grupos.setdefault(clave, {"ip": ip, "mac": mac or (ip_mac.get(ip, "") if ip else ""),
                                       "sysname": v["sysname"], "sysdesc": v["sysdesc"], "enlaces": [],
                                       "fuente": v["fuente"], "conflicto": conflicto, "otras_ips": []})
-        g["otras_ips"] = sorted(set(g["otras_ips"]) | set(v.get("otras_ips", [])))
+        g["otras_ips"] = sorted(set(g["otras_ips"]) | set(v.get("otras_ips", [])), key=lambda x: ipaddress.ip_address(x))
         g["sysdesc"] = g["sysdesc"] or v["sysdesc"]
         g["sysname"] = g["sysname"] if not es_generico(g["sysname"]) else (v["sysname"] or g["sysname"])
         g["enlaces"].append((v["equipo"], v["puerto"], v["remoto"] or "uplink"))
+
+    # red de seguridad: dos grupos con el mismo nombre (no generico) y descripciones compatibles son el mismo
+    # equipo aunque hayan quedado con otra IP o MAC (p. ej. uno visto solo por MAC): se juntan en uno
+    por_nom = {}
+    for clave in list(grupos):
+        gr = grupos[clave]
+        sysn = (gr["sysname"] or "").strip()
+        if not sysn or es_generico(sysn) or gr["conflicto"]:
+            continue
+        k = clave_nombre(sysn)
+        if k in por_nom and descs_compatibles([grupos[por_nom[k]]["sysdesc"], gr["sysdesc"]]):
+            dst = grupos[por_nom[k]]
+            if not dst["ip"] and gr["ip"]:   # queda la IP del que la tenga (y la mas confiable)
+                dst["ip"], dst["mac"], dst["fuente"] = gr["ip"], gr["mac"], gr["fuente"]
+            elif gr["ip"] and gr["ip"] != dst["ip"]:
+                dst["otras_ips"] = sorted(set(dst["otras_ips"]) | {gr["ip"]}, key=lambda x: ipaddress.ip_address(x))
+            dst["otras_ips"] = sorted((set(dst["otras_ips"]) | set(gr["otras_ips"])) - {dst["ip"]},
+                                      key=lambda x: ipaddress.ip_address(x))
+            if len(gr["sysdesc"] or "") > len(dst["sysdesc"] or ""):
+                dst["sysdesc"] = gr["sysdesc"]
+            dst["enlaces"] += [e for e in gr["enlaces"] if e not in dst["enlaces"]]
+            del grupos[clave]
+        else:
+            por_nom.setdefault(k, clave)
 
     for existente, vistos in ya_unidos.items():
         meta = mapa[existente].setdefault("node_details", {}).setdefault("metadata", {})
@@ -1030,6 +1059,51 @@ def main():
             md["enlaces"] = "; ".join(previos + sorted(textos)) or "-"
         print(f"Enlaces manuales: {len(validos)} dibujados de {len(MANUALES)} (los demas tienen algun extremo fuera de este mapa)")
 
+    # Equipos sueltos (sin ningun enlace): se ubican con las tablas de MAC de los switches. Se buscan sus MAC
+    # (la propia, la de su IP en el ARP, las de sus interfaces si es router/switch) y se conecta al puerto donde se
+    # ven con menos MACs aprendidas: ese es el puerto donde esta enchufado (los puertos hacia otros switches
+    # aprenden muchas). El enlace queda marcado "por_mac" (deducido, no confirmado por LLDP).
+    nodo_de_ip_n = {(d.get("node_details") or {}).get("ip"): n for n, d in mapa.items() if (d.get("node_details") or {}).get("ip")}
+    con_enlace = {n for n, d in mapa.items() if d.get("peers")} | {v for d in mapa.values() for v in d.get("peers", {})}
+    donde = {}   # mac -> [(nodo_switch, puerto, macs_en_el_puerto)]
+    for host, filas_h in fdb_tabla.items():
+        nodo_sw = nodo_de_ip_n.get(host)
+        if not nodo_sw:
+            continue
+        cuenta = {}
+        for _, _, pto in filas_h:
+            cuenta[pto] = cuenta.get(pto, 0) + 1
+        for mac, _, pto in filas_h:
+            if pto != "bridge" and not es_logica(pto):
+                donde.setdefault(mac, []).append((nodo_sw, pto, cuenta[pto]))
+    ubicados = []
+    for n, d in mapa.items():
+        nd = d.get("node_details") or {}
+        if n in con_enlace or not nd:
+            continue
+        md = nd.get("metadata") or {}
+        macs = {str(md.get(k, "")).lower() for k in ("mac", "mac_base")}
+        for ipx in [nd.get("ip")] + list(md.get("otras_ips") or []):
+            if ipx and ip_mac.get(ipx):
+                macs.add(ip_mac[ipx])
+        if nd.get("ip") in nucleo:
+            macs |= {":".join(v.split()).lower() for v in walk(nd["ip"], comm(nd["ip"]), ".1.3.6.1.2.1.2.2.1.6").values()
+                     if v and len(v.split()) == 6}
+        macs -= {"", "-", "00:00:00:00:00:00"}
+        vistos_n = [x for m in macs for x in donde.get(m, []) if x[0] != n]
+        if not vistos_n:
+            continue
+        sw, pto, cnt = min(vistos_n, key=lambda x: (x[2], x[0], x[1]))
+        mapa[sw].setdefault("peers", {})[n] = {"connections": [[pto, "uplink"]], "rstp": "activo", "por_mac": True}
+        d.setdefault("peers", {})[sw] = {"connections": [["uplink", pto]], "rstp": "activo", "por_mac": True}
+        md = nd.setdefault("metadata", {})
+        md["conectado_por_mac"] = f"{sw} {pto} ({cnt} MAC{'s' if cnt != 1 else ''} en ese puerto)"
+        if not md.get("enlaces") or md.get("enlaces") == "-":
+            md["enlaces"] = f"{sw} {pto} [por tabla de MAC]"
+        ubicados.append(f"{n} -> {sw} {pto}")
+    if ubicados:
+        print(f"Ubicados por tabla de MAC ({len(ubicados)}): " + "; ".join(ubicados[:40]))
+
     # Puertos de cada router/switch y puertos bloqueados desde la pagina Hosts
     def norm(p):
         return re.sub(r"\s+", "", re.sub(r"\s*\(respaldo RSTP\)$", "", p or "")).lower()
@@ -1143,7 +1217,21 @@ def main():
         inventario[host] = {"nodo": nodo or host, "puertos": puertos}
     inventario.update(inv_olt)      # uplinks de las OLT: sugerencias de puerto en los enlaces manuales
     if a.puertos_salida:
-        Path(a.puertos_salida).write_text(json.dumps({"fecha": time.strftime("%Y-%m-%d %H:%M"), "equipos": inventario},
+        # tabla de MAC de cada router/switch: MAC, VLAN, puerto, IP (por ARP) y equipo del mapa al que pertenece
+        mac_nodo = {}
+        for n, d in mapa.items():
+            nd = d.get("node_details") or {}
+            md = nd.get("metadata") or {}
+            for m in (md.get("mac"), md.get("mac_base"), ip_mac.get(nd.get("ip") or "")):
+                if m and m != "-":
+                    mac_nodo.setdefault(str(m).lower(), n)
+        tablas_mac = {}
+        for host, filas_h in fdb_tabla.items():
+            tablas_mac[host] = {"nodo": nodo_de_ip.get(host, host), "macs": [
+                {"mac": m, "vlan": v, "puerto": pto, "ip": mac_ip.get(m, ""), "equipo": mac_nodo.get(m, "")}
+                for m, v, pto in sorted(filas_h, key=lambda x: (x[2], x[0]))]}
+        Path(a.puertos_salida).write_text(json.dumps({"fecha": time.strftime("%Y-%m-%d %H:%M"), "equipos": inventario,
+                                                      "tablas_mac": tablas_mac},
                                                      ensure_ascii=False), encoding="utf-8")
 
     # Bloqueo: se quitan los enlaces de esos puertos y lo que queda detras (sin otro camino a un router/switch)

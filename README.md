@@ -34,6 +34,13 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   Se edita (botón **Editar**): **zonas** con nombre (Rack Pediatría, Rack Ecografía…) que se mueven con sus equipos,
   **plano de fondo** (imagen o PDF del edificio), **líneas con quiebres**, vistas propias (Lógico, Plano físico, un
   piso por vista) y exportar PNG / SVG / PDF. Se guarda en el servidor para todos los usuarios.
+  Varios equipos a la vez: recuadro con el mouse, Ctrl+clic o Ctrl+A; se mueven juntos, se alinean o se reparten.
+- **Tablas MAC**: en cada actualización se guarda la tabla de MAC (FDB) de cada router/switch: MAC, VLAN, puerto,
+  IP (por ARP) y equipo del mapa. La página **Tablas MAC** busca por MAC, IP, equipo o VLAN y marca en qué puerto
+  está conectado cada equipo (el que lo ve con menos MAC). Un equipo que quedó sin ningún enlace se conecta a ese
+  puerto con una línea punteada azul ("deducido por tabla MAC").
+- **Sin equipos repetidos**: los vecinos LLDP / MNDP / CDP con el mismo nombre y la misma versión son un solo
+  equipo (las otras IPs quedan en "Otras IPs"), aunque sus interfaces tengan MAC distintas.
 - **Visor**: menú **Tipos** (ocultar routers, switches, antenas, OLT…), menú **Datos** (IP, RSTP, marca),
   fondo blanco, mapa de calles/satelital de fondo, orden guardado, etiquetas de VLAN ordenadas en bloque,
   exportar PNG.

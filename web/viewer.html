@@ -1111,7 +1111,9 @@ const TopologyViewer = {
                             // Enlace bloqueado por RSTP (camino alternativo), marcado por seccart2-anexar
                             backup: peerData.rstp === 'respaldo' || ((back || {}).rstp === 'respaldo'),
                             // Enlace agregado a mano en la pagina Hosts (equipos sin SNMP)
-                            manual: !!peerData.manual || !!(back || {}).manual
+                            manual: !!peerData.manual || !!(back || {}).manual,
+                            // Deducido por las tablas de MAC (equipo que no tenia ningun otro enlace)
+                            pormac: !!peerData.por_mac || !!(back || {}).por_mac
                         }
                     });
                 }
@@ -1881,6 +1883,7 @@ window.DebugLog = DebugLog;
   <div><i style="border-top:2px dashed #f59e0b"></i>Respaldo RSTP</div>
   <div><i style="border-top:2px solid #a78bfa"></i>Enlace manual</div>
   <div><i style="border-top:2px dashed #a78bfa"></i>Enlace manual de respaldo</div>
+  <div><i style="border-top:2px dotted #60a5fa"></i>Deducido por tabla MAC</div>
   <b>VLAN elegida</b>
   <div><i style="border-top:3px solid #22c55e"></i>Pasa la VLAN</div>
   <div><i style="border-top:2px dashed #22c55e"></i>Con la VLAN, sin cable directo</div>
@@ -2135,6 +2138,7 @@ function decorar(cy) {
         .selector('edge[?backup]').style({ 'line-style': 'dashed', 'line-dash-pattern': [5, 5],
                                            'line-color': '#f59e0b', 'opacity': 0.55 })
         .selector('edge[?manual]').style({ 'line-color': '#a78bfa', 'opacity': 0.85 })
+        .selector('edge[?pormac]').style({ 'line-style': 'dotted', 'line-color': '#60a5fa', 'opacity': 0.85 })
         .selector('edge.ver').style({ 'label': 'data(label)', 'opacity': 1, 'width': 2.6, 'z-index': 10 })
         .selector('node.atenuado, edge.atenuado').style({ 'opacity': 0.12 })
         .selector('edge[?indirecto]').style({ 'display': 'none' })
