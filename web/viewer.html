@@ -392,6 +392,7 @@
         <button class="ctrl-btn" id="btn-actualizar" onclick="actualizarMapa()" title="Vuelve a consultar la red (SNMP, ARP, LLDP, IP neighbor) y recarga el mapa">&#x27F3; Actualizar</button>
         <span id="estado-mapa" class="ctrl-btn" style="cursor:default;opacity:.85"></span>
         <button class="ctrl-btn" onclick="TopologyViewer.applyLayout('ordenado')" title="Vuelve al orden guardado (o al automático si no hay uno guardado)">Ordenado</button>
+        <button class="ctrl-btn" onclick="location.href='plano.php?map=' + encodeURIComponent(new URLSearchParams(location.search).get('map') || '')" title="Plano: árbol de izquierda a derecha con puertos en cada enlace, zonas (racks), plano de fondo y líneas con quiebres">Plano</button>
         <button class="ctrl-btn" id="btn-seleccionar" onclick="alternarSeleccion()"
                 title="Arrastra sobre el fondo para seleccionar varios equipos y arrastra uno de ellos para moverlos juntos. Esc quita la selección. Sin este modo: Shift + arrastrar.">Seleccionar</button>
         <button class="ctrl-btn" id="btn-guardar" onclick="guardarPosiciones()" title="Guarda la posición de los equipos tal como están; el botón Ordenado vuelve a este orden">Guardar</button>
@@ -2800,6 +2801,31 @@ function agregarSolapaConfig(data) {
 <script>
 // Carga web: viewer.html?map=<nombre> lee data/<nombre>.json (publicado con seccart2-publicar)
 const nombreMapa = new URLSearchParams(location.search).get('map');
+// viewer.php?map=<m>&equipo=<id>: abre directo la ventana de ese equipo.
+// Con &embebido=1 (pagina Plano) solo se muestra esa ventana y al cerrarla se avisa a la pagina que la abrio.
+const equipoPedido = new URLSearchParams(location.search).get('equipo');
+const embebido = new URLSearchParams(location.search).has('embebido') && window.parent !== window;
+function abrirEquipoPedido() {
+    if (!equipoPedido || !TopologyViewer.cy) return;
+    const n = TopologyViewer.cy.getElementById(equipoPedido);
+    if (n && n.length) {
+        TopologyViewer.showNodeInfo(n.data());
+        if (!embebido) TopologyViewer.cy.animate({ center: { eles: n }, zoom: Math.max(TopologyViewer.cy.zoom(), 1) }, { duration: 300 });
+    } else if (embebido) {
+        alert('El equipo "' + equipoPedido + '" ya no está en el mapa publicado.');
+        window.parent.postMessage({ tipo: 'equipo-cerrado' }, location.origin);
+    }
+}
+if (embebido) {
+    const st = document.createElement('style');
+    st.textContent = '#controls,#stats-bar,#leyenda,#cy,#info-panel,#hist{visibility:hidden!important}html,body{background:transparent!important}';
+    document.head.appendChild(st);
+    const origHide = TopologyViewer.hideNodeInfo.bind(TopologyViewer);
+    TopologyViewer.hideNodeInfo = function () {
+        origHide();
+        window.parent.postMessage({ tipo: 'equipo-cerrado' }, location.origin);
+    };
+}
 
 function descargarPNG() {
     const b64 = TopologyViewer.exportPNG();
@@ -3091,6 +3117,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('titulo-mapa').textContent = t;
     }).catch(() => { document.getElementById('titulo-mapa').textContent = nombreMapa; });
     cargarDatos()
+        .then(abrirEquipoPedido)
         .then(mostrarUltimaActualizacion)
         .catch(async e => {
             // mapa nuevo: todavia no se publico (404); si se esta generando, esperar y cargarlo al terminar

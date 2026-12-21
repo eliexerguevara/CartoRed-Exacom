@@ -195,6 +195,35 @@ def leer_lista(path):
     return equipos
 
 
+def firma_desc(d):
+    """Versiones y fechas de una descripcion LLDP/MNDP: '7.24.8 (long-term) 2026-12-07' -> {'7.24.8', '2026-12-07'}.
+    El mismo equipo se describe distinto segun el protocolo ('MikroTik RouterOS 7.24.8 ... RB1100x4' por LLDP,
+    '7.24.8 (long-term) ...' por MNDP), pero la version y la fecha de compilacion coinciden."""
+    return set(re.findall(r"\d+(?:\.\d+)+|\d{4}-\d{2}-\d{2}", d or ""))
+
+
+def descs_compatibles(descs):
+    """True si las descripciones no se contradicen (pueden ser del mismo equipo)."""
+    descs = [re.sub(r"\s+", " ", x).strip().lower() for x in descs if (x or "").strip()]
+    if len(set(descs)) < 2:
+        return True
+    firmas = [f for f in (firma_desc(x) for x in descs) if f]
+    if firmas:
+        # compatibles si los datos de una estan contenidos en la otra ('7.24.8' dentro de '7.24.8 2026-12-07')
+        return all(f <= g or g <= f for f in firmas for g in firmas)
+    # sin versiones: compatibles solo si cada texto esta contenido en el mas largo
+    largo = max(descs, key=len)
+    return all(x in largo for x in descs)
+
+
+def clave_nombre(n):
+    """Nombre comparable: sin prefijo de sitio ('S008 - ', 'S008-SW_'), sin dominio, en minusculas."""
+    n = re.sub(r"^S\d{3}-SW_", "", (n or "").strip())
+    n = re.sub(r"^S\d{3}\s*-\s*", "", n)
+    n = n.split(".")[0] if re.search(r"\.[A-Za-z]", n) else n
+    return n.strip().lower()
+
+
 def mac_txt(n):
     return ":".join(f"{(n >> s) & 255:02x}" for s in range(40, -8, -8))
 
@@ -782,7 +811,8 @@ def main():
             v["fuente"] = fuente_por_mac.get(v["mac_r"], "IP neighbor") if v["ip_r"] else ""
 
     # tercera pasada: un router anuncia una IP y una MAC por cada interfaz (fisica, VLAN, EoIP...). Si varios
-    # vecinos tienen el mismo nombre (no generico) y la misma descripcion, y sus MAC fisicas son del mismo equipo,
+    # vecinos tienen el mismo nombre (no generico), descripciones compatibles (misma version y fecha, aunque LLDP y
+    # MNDP las escriban distinto) y sus MAC fisicas son del mismo equipo,
     # son un solo equipo: todos usan la IP mas confiable y el resto queda como "otras IPs".
     def mac_fisica(m):   # MAC universal (no virtual): bit "localmente administrada" en 0
         n = mac_int(m) if m else None
@@ -795,9 +825,8 @@ def main():
     for sysn, vs in por_nombre.items():
         if len({v["ip_r"] for v in vs}) < 2:
             continue
-        descs = {re.sub(r"\s+", " ", v["sysdesc"]).strip() for v in vs if v["sysdesc"].strip()}
         fisicas = sorted({f for f in (mac_fisica(v["mac_r"]) for v in vs) if f is not None})
-        if len(descs) > 1 or (fisicas and fisicas[-1] - fisicas[0] > 256):
+        if not descs_compatibles([v["sysdesc"] for v in vs]) or (fisicas and fisicas[-1] - fisicas[0] > 256):
             continue   # mismo nombre pero otro modelo, o MAC de equipos distintos: no se juntan
         mejor = min(vs, key=lambda v: (rango_fuente.get(v["fuente"], 3), mac_fisica(v["mac_r"]) is None, v["ip_r"]))
         otras = sorted({v["ip_r"] for v in vs} - {mejor["ip_r"]}, key=lambda x: ipaddress.ip_address(x))
@@ -811,11 +840,40 @@ def main():
         if nd.get("ip"):
             dueno_ip[nd["ip"]] = (n, (nd.get("metadata") or {}).get("mac", "") or ip_mac.get(nd["ip"], ""))
 
+    # nombres con que se conoce a cada equipo del mapa: su nombre, sin prefijo de sitio y el sysName por SNMP/LLDP
+    por_clave = {}
+    for n, d in mapa.items():
+        nd = d.get("node_details") or {}
+        meta = nd.get("metadata") or {}
+        for alias in (n, meta.get("sysName"), meta.get("sysName_lldp"), nd.get("hostname")):
+            if alias and not es_generico(str(alias)) and str(alias) != "-":
+                por_clave.setdefault(clave_nombre(str(alias)), n)
+    ya_unidos = {}
+
+    def unir_a_existente(existente, v):
+        """El vecino es un equipo que ya esta en el mapa: su enlace se agrega a ese equipo (si no estaba)."""
+        eq = v["equipo"]
+        if existente == eq or eq not in mapa:
+            return
+        if existente in mapa[eq].get("peers", {}) or eq in mapa[existente].get("peers", {}):
+            return
+        remoto = v["remoto"] or "uplink"
+        mapa[eq].setdefault("peers", {})[existente] = {"connections": [[v["puerto"], remoto]], "rstp": "activo"}
+        mapa[existente].setdefault("peers", {})[eq] = {"connections": [[remoto, v["puerto"]]], "rstp": "activo"}
+        ya_unidos.setdefault(existente, []).append(f"{eq} {v['puerto']}")
+
     grupos = {}
     for v in no_listados:
         ip, mac = v["ip_r"], v["mac_r"]
         if v["sysname"] in descubiertos:
             continue   # ya esta en el mapa (router/switch recorrido)
+        existente = por_clave.get(clave_nombre(v["sysname"])) if not es_generico(v["sysname"]) else None
+        if existente and existente in mapa:
+            dn = (mapa[existente].get("node_details") or {})
+            desc_ex = (dn.get("metadata") or {}).get("sys_descr") or dn.get("platform") or ""
+            if descs_compatibles([desc_ex, v["sysdesc"]]) or not firma_desc(desc_ex) or not firma_desc(v["sysdesc"]):
+                unir_a_existente(existente, v)
+                continue   # mismo nombre que un equipo del mapa: no se agrega otra vez
         conflicto = None
         if ip and ip in dueno_ip:
             otro, mac_otro = dueno_ip[ip]
@@ -831,6 +889,10 @@ def main():
         g["sysdesc"] = g["sysdesc"] or v["sysdesc"]
         g["sysname"] = g["sysname"] if not es_generico(g["sysname"]) else (v["sysname"] or g["sysname"])
         g["enlaces"].append((v["equipo"], v["puerto"], v["remoto"] or "uplink"))
+
+    for existente, vistos in ya_unidos.items():
+        meta = mapa[existente].setdefault("node_details", {}).setdefault("metadata", {})
+        meta["visto_como_vecino"] = "; ".join(sorted(set(vistos)))[:300]
 
     # nombres de placeholders existentes (vecinos que el recorrido ya dibujo sin datos)
     placeholders = {p for d in mapa.values() for p in d.get("peers", {}) if p not in mapa}

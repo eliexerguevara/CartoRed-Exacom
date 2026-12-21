@@ -67,11 +67,11 @@ enlazar /root/.seccart2        "$DATOS/root/.seccart2"
 
 # Carpetas y permisos: los mismos que crea el instalador (la web es www-data; el worker, root)
 install -d -o root -g www-data -m 750 "$BASE" "$BASE"/historial "$BASE"/puertos "$BASE"/proxy
-for d in cola cuentas inventario mapas posiciones sesiones; do install -d -o root -g www-data -m 2770 "$BASE/$d"; done
+for d in cola cuentas inventario mapas planos posiciones sesiones; do install -d -o root -g www-data -m 2770 "$BASE/$d"; done
 install -d -m 755 "$BASE"/estado "$BASE"/vlanmem "$BASE"/olt "$DATOS"/seccart-oui "$DATOS"/publicados
 install -d -m 700 "$DATOS"/root "$DATOS"/root/mapas "$DATOS"/root/seccart-proxy "$DATOS"/root/.seccart2
 # volumen nuevo o copiado desde otro servidor: la web tiene que poder leer/escribir lo suyo
-chown root:www-data "$BASE"/cuentas "$BASE"/cola "$BASE"/mapas "$BASE"/inventario "$BASE"/posiciones "$BASE"/sesiones 2>/dev/null || true
+chown root:www-data "$BASE"/cuentas "$BASE"/cola "$BASE"/mapas "$BASE"/inventario "$BASE"/planos "$BASE"/posiciones "$BASE"/sesiones 2>/dev/null || true
 
 # ---------------------------------------------------------------- almacen cifrado de credenciales
 if [ ! -s /root/.seccart2/vault.pass ]; then

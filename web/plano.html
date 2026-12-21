@@ -1,0 +1,1051 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plano · Mapa de Red</title>
+<meta name="csrf" content="__CSRF__">
+<style>
+:root{
+  --bg:#f3f4f6; --panel:#ffffff; --line:#d7dbe0; --text:#1f2328; --muted:#5f6b78;
+  --accent:#1d6fd8; --accent-soft:#e3eefc; --danger:#c0392b; --paper:#ffffff; --grid:#eef0f3;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#16181c; --panel:#1f2227; --line:#343a42; --text:#e6e8eb; --muted:#9aa4af;
+    --accent:#5b9cf0; --accent-soft:#1f3350; --danger:#ef6b5b; --paper:#ffffff; --grid:#eef0f3;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#16181c; --panel:#1f2227; --line:#343a42; --text:#e6e8eb; --muted:#9aa4af;
+  --accent:#5b9cf0; --accent-soft:#1f3350; --danger:#ef6b5b; --paper:#ffffff; --grid:#eef0f3;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header .brand{font-weight:700;margin-right:6px;white-space:nowrap}
+.tabs{display:flex;gap:2px;background:var(--bg);border-radius:8px;padding:2px}
+.tabs button{border:0;background:transparent;color:var(--muted);padding:5px 10px;border-radius:6px;cursor:pointer;font:inherit}
+.tabs button.on{background:var(--panel);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:5px 10px;border-radius:7px;cursor:pointer;font:inherit;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--danger)}
+.btn:disabled{opacity:.45;cursor:default}
+.sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.edit-only{display:none}
+body.editing .edit-only{display:inline-block}
+.spacer{flex:1}
+#status{color:var(--muted);font-size:12px;white-space:nowrap}
+#status.err{color:var(--danger)}
+details.menu{position:relative}
+details.menu summary{list-style:none}
+details.menu summary::-webkit-details-marker{display:none}
+details.menu .items{position:absolute;right:0;top:calc(100% + 4px);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;z-index:20;min-width:220px;box-shadow:0 6px 20px rgba(0,0,0,.18)}
+details.menu .items button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:7px 10px;border-radius:6px;cursor:pointer;font:inherit}
+details.menu .items button:hover{background:var(--accent-soft)}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;position:relative;overflow:hidden;background:var(--grid)}
+#svg{width:100%;height:100%;display:block;touch-action:none;user-select:none;background:var(--paper)}
+#svg.panning{cursor:grabbing}
+body.linkmode #svg{cursor:crosshair}
+aside#panel{width:300px;flex:none;background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px 14px}
+aside h3{margin:2px 0 10px;font-size:14px}
+aside .sub{color:var(--muted);font-size:12px;margin:-6px 0 10px}
+aside label{display:block;font-size:11.5px;color:var(--muted);margin:8px 0 3px}
+aside input[type=text],aside textarea,aside select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+aside textarea{min-height:52px;resize:vertical}
+aside input:disabled,aside select:disabled,aside textarea:disabled{opacity:.75}
+aside .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+aside .chk{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12.5px;color:var(--text)}
+aside .hint{color:var(--muted);font-size:12px;margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+aside .hint b{color:var(--text)}
+aside ul{padding-left:18px;margin:6px 0}
+.swatches{display:flex;gap:6px;flex-wrap:wrap}
+.swatches button{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer}
+.swatches button.on{border-color:var(--text)}
+#empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:16px}
+#empty .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;max-width:440px;text-align:center}
+#empty .card p{color:var(--muted)}
+#dlgEquipo{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.35)}
+#dlgEquipo iframe{width:100%;height:100%;border:0;background:transparent}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#1f2328;color:#fff;padding:8px 14px;border-radius:8px;font-size:12.5px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
+#toast.on{opacity:.95}
+#zoomctl{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;gap:4px}
+#zoomctl .btn{width:34px;padding:5px 0;text-align:center}
+@media (max-width:760px){
+  main{flex-direction:column}
+  aside#panel{width:auto;max-height:38vh;border-left:0;border-top:1px solid var(--line)}
+  header .brand{display:none}
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="btn" href="index.php" title="Ver todos los mapas">&larr; Mapas</a>
+  <a class="btn" id="aVisor" href="#" title="Volver al visor de este mapa">Visor</a>
+  <span class="brand">Plano</span>
+  <select id="mapSel" class="btn" title="Mapa" style="display:none"></select>
+  <div class="tabs" id="tabs"></div>
+  <button class="btn edit-only" id="bAddView" title="Agregar vista (por ejemplo, otro piso)">+ Vista</button>
+  <span class="sep"></span>
+  <button class="btn" id="bEdit" title="Activar edición (mover, doblar líneas, zonas)">✎ Editar</button>
+  <button class="btn edit-only" id="bZone" title="Crear zona / rack">+ Zona</button>
+  <button class="btn edit-only" id="bLink" title="Dibujar enlace manual entre dos equipos">+ Enlace</button>
+  <button class="btn edit-only" id="bNode" title="Agregar equipo manual">+ Equipo</button>
+  <button class="btn edit-only" id="bBg" title="Cargar plano de fondo (imagen o PDF)">Fondo…</button>
+  <button class="btn edit-only" id="bLayout" title="Reordenar automáticamente como árbol">Reordenar</button>
+  <button class="btn" id="bReload" title="Vuelve a leer el mapa publicado (después de Actualizar en el visor)">&#x27F3; Datos</button>
+  <button class="btn edit-only" id="bUndo" title="Deshacer (Ctrl+Z)">↶</button>
+  <button class="btn edit-only" id="bRedo" title="Rehacer (Ctrl+Y)">↷</button>
+  <span class="spacer"></span>
+  <span id="status"></span>
+  <details class="menu" id="mExport">
+    <summary class="btn">Exportar ▾</summary>
+    <div class="items">
+      <button data-x="png">Imagen PNG</button>
+      <button data-x="svg">Vector SVG</button>
+      <button data-x="print">Imprimir / PDF</button>
+      <button data-x="backup">Respaldo del diseño (.json)</button>
+      <button data-x="restore">Restaurar respaldo…</button>
+    </div>
+  </details>
+</header>
+<main>
+  <div id="stage">
+    <svg id="svg" xmlns="http://www.w3.org/2000/svg">
+      <defs><style id="diagCss"></style></defs>
+      <g id="vp">
+        <g id="bgL"></g><g id="zonesL"></g><g id="linksL"></g><g id="nodesL"></g><g id="hdrL"></g><g id="handlesL"></g>
+      </g>
+    </svg>
+    <div id="zoomctl">
+      <button class="btn" id="zIn" title="Acercar">+</button>
+      <button class="btn" id="zOut" title="Alejar">−</button>
+      <button class="btn" id="zFit" title="Ajustar a pantalla">⤢</button>
+    </div>
+    <div id="empty"><div class="card">
+      <h3 id="eTit">Este mapa todavía no está publicado</h3>
+      <p id="eTxt">Abrilo en el visor y tocá <b>Actualizar</b>; cuando termine, volvé acá.</p>
+      <div class="row" style="justify-content:center;display:flex;gap:8px">
+        <a class="btn on" href="index.php">Ver mapas</a>
+      </div>
+    </div></div>
+    <div id="toast"></div>
+    <div id="dlgEquipo" hidden><iframe id="ifEquipo" title="Equipo"></iframe></div>
+  </div>
+  <aside id="panel"></aside>
+</main>
+<input type="file" id="fRestore" accept=".json,application/json" hidden>
+<input type="file" id="fBg" accept="image/*,.pdf,application/pdf" hidden>
+<script>
+"use strict";
+/* ================== constantes ================== */
+const FF='system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+const $=s=>document.querySelector(s);
+const QS=new URLSearchParams(location.search);
+const MAP=QS.get('map')||'';
+if(!/^[A-Za-z0-9_-]{1,40}$/.test(MAP)) location.replace('index.php');
+const CSRF=(document.querySelector('meta[name=csrf]')||{}).content||'';
+const API='planos.php', DATOS='datos.php';
+$('#aVisor').href='viewer.php?map='+encodeURIComponent(MAP);
+const GRID=10;
+const VENDORS={
+  // marcas que entrega CartoRed (por MAC / plataforma)
+  mikrotik:{n:'MikroTik',f:'#fde5d6',s:'#c8642a',re:/mikrotik|routeros|\bcrs\d|\bccr\d|\brb\d|\bhap\b|\bhex\b|\bcss\d/i},
+  ubiquiti:{n:'Ubiquiti',f:'#e1efda',s:'#4a8536',re:/ubiquiti|unifi|\buap|\bu6|\bucg|\busw|\bus[- ]?\d|airos|edgeswitch|ac[- ]?(pro|lite|lr)\b/i},
+  hpe:{n:'HPE / Aruba',f:'#dde9f7',s:'#3466a8',re:/aruba|\bhpe\b|procurve|\bhp\b|\bj9\d{3}|\bjl\d{3}|\b2530\b|\b2930|\b1930\b/i},
+  cisco:{n:'Cisco',f:'#e9e1f4',s:'#6a4c9c',re:/cisco|\bsg\d{3}|catalyst|\bnexus|\bcbs\d/i},
+  dahua:{n:'Dahua',f:'#f9dfdf',s:'#b13b3b',re:/dahua|\bpfs\d/i},
+  tplink:{n:'TP-Link',f:'#d8efee',s:'#2a8682',re:/tp-?link|omada/i},
+  huawei:{n:'Huawei / ZTE',f:'#fde8e8',s:'#9b1c1c',re:/huawei|\bzte\b|fiberhome/i},
+  hikvision:{n:'Hikvision',f:'#e5e7eb',s:'#4b5563',re:/hikvision|ezviz/i},
+  servidor:{n:'Servidores',f:'#efe7fb',s:'#7e22ce',re:/supermicro|vmware|dell|intel/i},
+  vpn:{n:'VPN / sedes',f:'#fdf3c8',s:'#b8962a',re:/\bvpn\b|eoip|l2tp|sedes/i},
+  otro:{n:'Otro',f:'#eeeeee',s:'#808080',re:null},
+};
+const TYPES={router:'Router',switch:'Switch',acceso:'Switch de acceso',olt:'OLT',ap:'Antena / access point',servidor:'Servidor',nube:'Nube / VPN',otro:'Otro'};
+const KINDS={ok:'Confirmado desde los dos equipos',one:'Visto desde un solo lado',backup:'Respaldo RSTP',manual:'Enlace manual',vpn:'Túnel VPN',wifi:'Inalámbrico (mesh / radio)'};
+const ZCOLORS=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2','#64748b'];
+const DIAG_CSS=`
+text{font-family:${FF}}
+.nd .t{font-size:12px;font-weight:700;fill:#1b1f24}
+.nd .ip{font-size:10.5px;font-weight:500;fill:#26303a}
+.nd .m{font-size:9.5px;fill:#5d6670}
+.nd .i{font-size:9.5px;font-weight:600;fill:#2f4f78}
+.nd .i.w{fill:#c0392b}
+.lk{fill:none;stroke-width:1.7;stroke-linejoin:round}
+.lk.ok{stroke:#3c6e34}
+.lk.one{stroke:#d9822b;stroke-dasharray:6 4}
+.lk.backup{stroke:#e0a100;stroke-dasharray:2 4;stroke-width:2.4;stroke-linecap:round}
+.lk.manual{stroke:#8b5cf6}
+.lk.vpn{stroke:#7b3fa6;stroke-dasharray:9 3 2 3}
+.lk.wifi{stroke:#d9822b;stroke-dasharray:3 3}
+.lk.sel{stroke-width:3.2}
+.hit{fill:none;stroke:transparent;stroke-width:12;stroke-linecap:round}
+.lbl{font-size:8.5px;font-weight:600;fill:#2b2f35;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
+.zt{font-size:12px;font-weight:700;fill:#fff}
+.ht{font-size:18px;font-weight:700;fill:#1b2a4a}
+.hs{font-size:9.5px;fill:#5d6670}
+.hl{font-size:9px;fill:#333}
+`;
+$('#diagCss').textContent=DIAG_CSS;
+
+/* ================== estado ================== */
+let raw=null;           // topología normalizada {nodes:{},links:[]}
+let L=null;             // diseño persistente
+let V=null;             // vista actual
+let M={nodes:{},edges:[]}; // modelo combinado
+let serverMode=false, edit=false, sel=null, linkMode=null, bgAdjust=false;
+let undoS=[], redoS=[];
+let vp={x:40,y:40,k:1};
+let dirty=false, saveTimer=null, mapsList=[];
+const svg=$('#svg'), vpG=$('#vp');
+const mctx=document.createElement('canvas').getContext('2d');
+function tw(s,font){mctx.font=font;return mctx.measureText(String(s||'')).width}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+const ncmp=(a,b)=>String(a).localeCompare(String(b),'es',{numeric:true,sensitivity:'base'});
+const uid=p=>p+Math.random().toString(36).slice(2,9);
+const snap=(v,ev)=>ev&&ev.altKey?v:Math.round(v/GRID)*GRID;
+
+function toast(msg,ms=2600){const t=$('#toast');t.textContent=msg;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),ms)}
+
+/* ================== topología ================== */
+function corto(id){return String(id).replace(/^S\d{3}-SW_/,'').replace(/^S\d{3}\s*-\s*/,'')}
+function limpiarPuerto(p){return String(p??'').replace(/\s*\(respaldo RSTP\)$/,'').trim()}
+function parseTopo(j){
+  const nodes={},links=[];
+  if(!j||typeof j!=='object') throw new Error('JSON vacío');
+  // formato SecureCartography/CartoRed: {equipo:{node_details:{ip,platform,vendor,metadata}, peers:{vecino:{connections:[[local,remoto]], rstp, manual, indirecto}}}}
+  const seen=new Map();
+  const ensure=(id,d,own)=>{
+    let n=nodes[id]; if(!n) n=nodes[id]={label:corto(id),noSnmp:true,_own:false};
+    if(!own||!d) return n;
+    n._own=true;
+    const m=d.metadata||{};
+    if(d.ip) n.ip=d.ip;
+    if(d.platform) n.model=d.platform;
+    if(d.vendor) n.vendorName=d.vendor;
+    const est=String(m.estado||'').toLowerCase();
+    n.noSnmp=/sin snmp|sin respuesta|sin arp|lldp sin/.test(est)||/^Sin (SNMP|respuesta|IP)/i.test(d.platform||'');
+    if(est.startsWith('auto')) n.discovered=true;
+    if(m.sin_escaneo) n.noSnmp=true;
+    const t=m.tipo||'';
+    n.type=t==='router'?'router':t==='switch'?'switch':t==='olt'?'olt':t==='acceso'?'acceso':undefined;
+    const info=[];
+    if(m.stp){info.push((m.stp.root?'RAÍZ ':'')+(m.stp.modo||'STP')+' '+(m.stp.prioridad||'?')+' hex'+(m.stp.puerto_root?' · root port '+m.stp.puerto_root:''))}
+    if(m.ip_duplicada) info.push('IP duplicada');
+    if(/sin respuesta|sin arp|lldp sin/.test(est)) info.push('Sin respuesta');
+    if(info.length) n.info=info.join(' · ');
+    return n;
+  };
+  for(const [name,d] of Object.entries(j)){
+    if(!d||typeof d!=='object'||Array.isArray(d)) continue;
+    ensure(name,d.node_details||{},true);
+  }
+  for(const [name,d] of Object.entries(j)){
+    if(!d||typeof d!=='object'||Array.isArray(d)) continue;
+    for(const [peer,p] of Object.entries(d.peers||{})){
+      if(!p||p.indirecto) continue;              // "sin cable directo": no es un enlace físico
+      ensure(peer,null,false);
+      const conns=(p.connections&&p.connections.length)?p.connections:[['','']];
+      for(const c of conns){
+        const lp=limpiarPuerto(Array.isArray(c)?c[0]:(c&&c.local)),rp=limpiarPuerto(Array.isArray(c)?c[1]:(c&&c.remote));
+        const k=name<peer?`${name}\u0001${lp}\u0001${peer}\u0001${rp}`:`${peer}\u0001${rp}\u0001${name}\u0001${lp}`;
+        let r=seen.get(k); if(!r){r={sides:new Set(),backup:false,manual:false};seen.set(k,r)}
+        r.sides.add(name);
+        if(p.rstp==='respaldo'||/respaldo RSTP/.test(JSON.stringify(c))) r.backup=true;
+        if(p.manual) r.manual=true;
+      }
+    }
+  }
+  for(const [k,r] of seen){
+    const [a,pa,b,pb]=k.split('\u0001');
+    if(a===b) continue;
+    links.push({a,pa,b,pb,kind:r.backup?'backup':r.manual?'manual':(r.sides.size>=2?'ok':'one')});
+  }
+  for(const n of Object.values(nodes)){ if(!n._own) n.noSnmp=true; delete n._own; }
+  if(!Object.keys(nodes).length) throw new Error('El mapa no tiene equipos');
+  return {nodes,links};
+}
+function vendorOf(n){
+  if(n.vendor&&VENDORS[n.vendor]) return n.vendor;
+  const t=[n.vendorName,n.model,n.label,n.info].filter(Boolean).join(' ');
+  if(n.typeOv==='nube'||n.type==='nube') return 'vpn';
+  for(const [k,v] of Object.entries(VENDORS)) if(v.re&&v.re.test(t)) return k;
+  return 'otro';
+}
+function typeOf(n){
+  if(n.typeOv&&TYPES[n.typeOv]) return n.typeOv;
+  const t=[n.vendorName,n.model,n.label].filter(Boolean).join(' ');
+  if(/ubiquiti|\bubnt\b|mimosa|airos|airmax|airfiber|litebeam|nanobeam|powerbeam|nanostation|\bLTU\b|\buap|\bu6/i.test(t)&&!/edge\s?switch|edge\s?router|\bUSW\b|unifi\s?switch/i.test(t)) return 'ap';
+  if(/supermicro|proliant|vmware|esxi/i.test(t)&&!/switch/i.test(t)) return 'servidor';
+  if(n.type&&TYPES[n.type]) return n.type;
+  if(/\bvpn\b|sedes|eoip|l2tp|internet|nube/i.test(t)) return 'nube';
+  if(/DH-HS|TABLERO|^Sin (SNMP|respuesta|IP)/i.test(t)) return 'acceso';
+  if(/\bcrs\d|\bcss\d|\bsg\d{3}|\b2530\b|\b2930|\b1930\b|catalyst|\busw|\bpfs\d|switch|\bsw[-_ ]/i.test(t)) return 'switch';
+  if(/router|\bccr|\brb\d|\bucg|gateway|firewall|routeros/i.test(t)) return 'router';
+  return 'otro';
+}
+
+/* ================== modelo combinado ================== */
+function buildModel(){
+  const nodes={};
+  for(const [id,n] of Object.entries(raw?raw.nodes:{})) nodes[id]={...n,id};
+  for(const [id,n] of Object.entries(L.manual.nodes)) nodes[id]={...n,id,manual:true};
+  for(const [id,o] of Object.entries(L.ov.nodes)) if(nodes[id]) Object.assign(nodes[id],o);
+  for(const n of Object.values(nodes)){ n.label=n.label||n.id; n.v=vendorOf(n); n.ty=typeOf(n); n.d=dims(n); }
+  const all=[...(raw?raw.links:[]),...L.manual.links.map(l=>({...l,manual:true}))];
+  const groups=new Map();
+  for(const l of all){
+    if(!nodes[l.a]||!nodes[l.b]||l.a===l.b) continue;
+    const cat=(l.kind==='ok'||l.kind==='one')?'c':l.kind;
+    let a=l.a,b=l.b,pa=l.pa,pb=l.pb; if(a>b){[a,b]=[b,a];[pa,pb]=[pb,pa]}
+    const id=`${a}\u21c4${b}:${cat}`;
+    let g=groups.get(id);
+    if(!g){g={id,a,b,ports:[],kinds:new Set(),manual:false,mids:[]};groups.set(id,g)}
+    g.ports.push([pa||'',pb||'']); g.kinds.add(l.kind||'ok'); if(l.manual){g.manual=true;g.mids.push(l.id)}
+  }
+  const edges=[];
+  for(const g of groups.values()){
+    g.kind=g.kinds.has('ok')?'ok':[...g.kinds][0];
+    g.ports.sort((x,y)=>ncmp(x[0],y[0]));
+    const o=L.ov.links[g.id]; if(o){ if(o.kind) g.kind=o.kind; if(o.label!=null) g.label=o.label; }
+    edges.push(g);
+  }
+  M={nodes,edges};
+}
+function dims(n){
+  const lines=[];
+  if(n.ip) lines.push(['ip',n.ip]);
+  if(n.model) lines.push(['m',n.model]);
+  if(n.info) lines.push(['i',n.info]);
+  let w=tw(n.label,'700 12px '+FF);
+  for(const [c,s] of lines) w=Math.max(w,tw(s,(c==='ip'?'500 10.5px ':c==='i'?'600 9.5px ':'9.5px ')+FF));
+  w=Math.min(340,Math.max(180,Math.ceil(w)+44));
+  return {w,h:28+lines.length*13,lines};
+}
+const visible=id=>M.nodes[id]&&V.pos[id]&&!V.hidden.includes(id);
+function box(id){const p=V.pos[id],n=M.nodes[id];if(!p||!n||V.hidden.includes(id))return null;return {x:p.x,y:p.y,w:n.d.w,h:n.d.h}}
+
+/* ================== diseño (layout) ================== */
+function mkView(id,name){return {id,name,pos:{},edges:{},zones:[],bg:null,hidden:[],header:null,laid:false}}
+function newLayout(){return {version:1,title:'Mapa de red — '+MAP,subtitle:'',root:null,cur:'logica',
+  views:[mkView('logica','Lógico'),mkView('fisico','Plano físico')],ov:{nodes:{},links:{}},manual:{nodes:{},links:[]}}}
+
+function pickRoot(ids){
+  if(L.root&&M.nodes[L.root]&&ids.includes(L.root)) return L.root;
+  const deg={};for(const e of M.edges){deg[e.a]=(deg[e.a]||0)+1;deg[e.b]=(deg[e.b]||0)+1}
+  const score=id=>(M.nodes[id].ty==='router'?1000:0)+(deg[id]||0)*10-(M.nodes[id].noSnmp?50:0);
+  return ids.slice().sort((a,b)=>score(b)-score(a)||ncmp(a,b))[0];
+}
+// árbol BFS: primero enlaces principales, luego respaldos
+function buildTree(ids,root){
+  const set=new Set(ids),adj={};for(const id of ids)adj[id]=[];
+  for(const e of M.edges){ if(!set.has(e.a)||!set.has(e.b)) continue;
+    adj[e.a].push({o:e.b,e,port:e.ports[0][0]}); adj[e.b].push({o:e.a,e,port:e.ports[0][1]}); }
+  const parent={},kids={},order=[];const seen=new Set();
+  const roots=[];
+  const bfs=(start,ok)=>{const q=start.slice();let i=0;
+    while(i<q.length){const u=q[i++];
+      for(const a of adj[u].slice().sort((x,y)=>ncmp(x.port,y.port))){
+        if(seen.has(a.o)||!ok(a.e)) continue;
+        seen.add(a.o);parent[a.o]=u;kids[a.o]=[];kids[u].push(a.o);q.push(a.o);
+      }}
+    return q;};
+  const run=(r)=>{roots.push(r);seen.add(r);kids[r]=[];
+    const comp=bfs([r],e=>e.kind!=='backup');bfs(comp,()=>true);};
+  run(root);
+  let rest=ids.filter(x=>!seen.has(x));
+  while(rest.length){ const r=pickRoot2(rest,adj); run(r); rest=ids.filter(x=>!seen.has(x)); }
+  return {parent,kids,roots};
+}
+function pickRoot2(ids,adj){return ids.slice().sort((a,b)=>(adj[b].length-adj[a].length)||ncmp(a,b))[0]}
+
+function autoLayout(v){
+  const ids=Object.keys(M.nodes).filter(id=>!v.hidden.includes(id));
+  if(!ids.length) return;
+  const root=pickRoot(ids); L.root=root;
+  const T=buildTree(ids,root);
+  // nubes/VPN hijas: se dibujan a la izquierda, debajo del padre
+  const side=new Set(ids.filter(id=>M.nodes[id].ty==='nube'&&T.parent[id]&&!(T.kids[id]||[]).length));
+  for(const id of side){const p=T.parent[id];T.kids[p]=T.kids[p].filter(x=>x!==id)}
+  const depth={};const colW={};
+  const walk=(u,d)=>{depth[u]=d;colW[d]=Math.max(colW[d]||0,M.nodes[u].d.w);for(const c of T.kids[u]||[])walk(c,d+1)};
+  for(const r of T.roots) if(!side.has(r)) walk(r,0);
+  let maxL=0;for(const e of M.edges)for(const t of edgeLabelLines(e,{flip:false}))maxL=Math.max(maxL,tw(t,'600 8.5px '+FF));
+  const GAPX=Math.max(190,Math.min(320,maxL+70)),VG=16;
+  const colX={0:0};const maxD=Math.max(...Object.values(depth));
+  for(let d=1;d<=maxD;d++) colX[d]=colX[d-1]+colW[d-1]+GAPX;
+  const pos={};
+  const place=(u,y0)=>{
+    const n=M.nodes[u],ch=T.kids[u]||[];
+    if(!ch.length){pos[u]={x:colX[depth[u]],y:y0};return y0+n.d.h+VG}
+    let y=y0;for(const c of ch) y=place(c,y);
+    const first=pos[ch[0]],last=pos[ch[ch.length-1]];
+    const top=first.y+M.nodes[ch[0]].d.h/2, bot=last.y+M.nodes[ch[ch.length-1]].d.h/2;
+    let py=(top+bot)/2-n.d.h/2; if(py<y0) py=y0;
+    pos[u]={x:colX[depth[u]],y:py};
+    return Math.max(y,py+n.d.h+VG)+(depth[u]<=1?18:6);
+  };
+  let y=0;
+  for(const r of T.roots){ if(side.has(r)) continue; y=place(r,y)+50; }
+  for(const id of side){const p=pos[T.parent[id]];const pn=M.nodes[T.parent[id]];
+    pos[id]={x:p.x-M.nodes[id].d.w-60,y:p.y+pn.d.h+70};}
+  for(const id of Object.keys(pos)){pos[id].x=Math.round(pos[id].x/GRID)*GRID;pos[id].y=Math.round(pos[id].y/GRID)*GRID}
+  v.pos=pos; v.edges={}; v.laid=true;
+  const b=boundsOf(v,true);
+  v.header={x:b.x,y:b.y-120};
+}
+function placeNew(v){
+  const missing=Object.keys(M.nodes).filter(id=>!v.pos[id]&&!v.hidden.includes(id));
+  if(!missing.length) return 0;
+  const boxes=()=>Object.entries(v.pos).map(([id,p])=>M.nodes[id]?{x:p.x,y:p.y,w:M.nodes[id].d.w,h:M.nodes[id].d.h}:null).filter(Boolean);
+  const hit=(r)=>boxes().some(b=>r.x<b.x+b.w+10&&r.x+r.w+10>b.x&&r.y<b.y+b.h+10&&r.y+r.h+10>b.y);
+  let stagingY=null;
+  for(const id of missing){
+    const n=M.nodes[id];
+    const nb=M.edges.filter(e=>e.a===id||e.b===id).map(e=>e.a===id?e.b:e.a).find(o=>v.pos[o]);
+    let r;
+    if(nb){const p=v.pos[nb],pn=M.nodes[nb];r={x:p.x+pn.d.w+190,y:p.y,w:n.d.w,h:n.d.h};}
+    else{ const bb=boundsOf(v,true); if(stagingY==null) stagingY=bb.y+bb.h+60; r={x:bb.x,y:stagingY,w:n.d.w,h:n.d.h}; }
+    let guard=0;while(hit(r)&&guard++<400) r.y+=n.d.h+16;
+    v.pos[id]={x:Math.round(r.x/GRID)*GRID,y:Math.round(r.y/GRID)*GRID};
+  }
+  return missing.length;
+}
+function ensureViews(){
+  let added=0;
+  const base=L.views.find(v=>v.laid);
+  for(const v of L.views){
+    if(!v.laid){
+      if(base&&base!==v){v.pos=JSON.parse(JSON.stringify(base.pos));v.header=base.header?{...base.header}:null;v.laid=true}
+      else autoLayout(v);
+    }
+    added+=placeNew(v);
+    if(!v.header){const b=boundsOf(v,true);v.header={x:b.x,y:b.y-120}}
+  }
+  return added;
+}
+
+/* ================== geometría de enlaces ================== */
+function sideFacing(R,p){
+  const cx=R.x+R.w/2,cy=R.y+R.h/2;
+  if(p.x>=R.x+R.w) return {x:R.x+R.w,y:cy,h:true};
+  if(p.x<=R.x) return {x:R.x,y:cy,h:true};
+  return p.y>cy?{x:cx,y:R.y+R.h,h:false}:{x:cx,y:R.y,h:false};
+}
+function route(e){
+  let A=box(e.a),B=box(e.b); if(!A||!B) return null;
+  const g=V.edges[e.id]||{};
+  let ia=e.a,ib=e.b,flip=false;
+  if(g.wps&&g.wps.length){
+    const s=sideFacing(A,g.wps[0]),t=sideFacing(B,g.wps[g.wps.length-1]);
+    const pts=[{x:s.x,y:s.y}];let cur=s,h=s.h;
+    for(const w of g.wps){ pts.push(h?{x:w.x,y:cur.y}:{x:cur.x,y:w.y}); pts.push({x:w.x,y:w.y}); cur=w; h=true; }
+    if(t.h) pts.push({x:cur.x,y:t.y}); else pts.push({x:t.x,y:cur.y});
+    pts.push({x:t.x,y:t.y});
+    return {pts:clean(pts),mode:'w',flip,src:e.a};
+  }
+  if(B.x>=A.x+A.w+24||A.x>=B.x+B.w+24){
+    if(A.x>B.x){[A,B]=[B,A];flip=true}
+    const s={x:A.x+A.w,y:A.y+A.h/2},t={x:B.x,y:B.y+B.h/2};
+    const lw=TRUNK[(flip?e.b:e.a)+'|'+Math.round(t.x)]||0;
+    let mx=g.mx!=null?g.mx:Math.max(s.x+20,t.x-Math.max(95,lw+18));
+    mx=Math.min(Math.max(mx,s.x+8),t.x-8);
+    return {pts:clean([s,{x:mx,y:s.y},{x:mx,y:t.y},t]),mode:'h',flip,src:flip?e.b:e.a,val:mx,raw:[s,{x:mx,y:s.y},{x:mx,y:t.y},t]};
+  }
+  if(A.y>B.y){[A,B]=[B,A];flip=true}
+  const s={x:A.x+A.w/2,y:A.y+A.h},t={x:B.x+B.w/2,y:B.y};
+  if(t.y<s.y){ // se superponen: salir por los costados
+    const s2={x:A.x+A.w,y:A.y+A.h/2},t2={x:B.x+B.w,y:B.y+B.h/2};const mx=Math.max(s2.x,t2.x)+30;
+    return {pts:[s2,{x:mx,y:s2.y},{x:mx,y:t2.y},t2],mode:'x',flip,src:flip?e.b:e.a};
+  }
+  let my=g.my!=null?g.my:(s.y+t.y)/2; my=Math.min(Math.max(my,s.y+8),t.y-8);
+  return {pts:clean([s,{x:s.x,y:my},{x:t.x,y:my},t]),mode:'v',flip,src:flip?e.b:e.a,val:my,raw:[s,{x:s.x,y:my},{x:t.x,y:my},t]};
+}
+// ancho de etiqueta más largo por "barra" (mismo origen y misma columna destino), para que no queden tapadas
+let TRUNK={};
+function computeTrunks(){
+  TRUNK={};
+  for(const e of M.edges){
+    const A=box(e.a),B=box(e.b);if(!A||!B)continue;
+    let src=e.a,T=B;if(A.x>B.x){src=e.b;T=A}
+    const w=Math.max(0,...edgeLabelLines(e,{flip:false}).map(t=>tw(t,'600 8.5px '+FF)));
+    const k=src+'|'+Math.round(T.x);TRUNK[k]=Math.max(TRUNK[k]||0,w);
+  }
+}
+function clean(p){
+  const o=[];for(const q of p){const l=o[o.length-1];if(l&&Math.abs(l.x-q.x)<.5&&Math.abs(l.y-q.y)<.5)continue;o.push({x:q.x,y:q.y})}
+  for(let i=1;i<o.length-1;i++){const a=o[i-1],b=o[i],c=o[i+1];
+    if((Math.abs(a.x-b.x)<.5&&Math.abs(b.x-c.x)<.5)||(Math.abs(a.y-b.y)<.5&&Math.abs(b.y-c.y)<.5)){o.splice(i,1);i--}}
+  return o;
+}
+const pathD=p=>'M'+p.map(q=>`${q.x.toFixed(1)},${q.y.toFixed(1)}`).join('L');
+
+/* ================== render ================== */
+const ICONS={
+  router:c=>`<circle cx="8" cy="8" r="7" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M8 3v10M3 8h10M8 3l-2 2M8 3l2 2M8 13l-2-2M8 13l2-2M3 8l2-2M3 8l2 2M13 8l-2-2M13 8l-2 2" stroke="${c}" stroke-width="1.2" fill="none"/>`,
+  switch:c=>`<rect x="0.5" y="3" width="15" height="10" rx="2" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M4 6.5h8M10 5l2 1.5-2 1.5M12 9.5H4M6 8l-2 1.5L6 11" stroke="${c}" stroke-width="1.2" fill="none"/>`,
+  ap:c=>`<circle cx="8" cy="12" r="1.7" fill="${c}"/><path d="M4.5 9a5 5 0 0 1 7 0M2 6.3a8.6 8.6 0 0 1 12 0" stroke="${c}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+  nube:c=>`<path d="M4.5 13h7.5a3 3 0 0 0 .3-6 4.2 4.2 0 0 0-8-.8A3.4 3.4 0 0 0 4.5 13z" fill="none" stroke="${c}" stroke-width="1.5"/>`,
+  acceso:c=>`<rect x="0.5" y="4" width="15" height="8" rx="1.5" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M3 7h1.6M6 7h1.6M9 7h1.6" stroke="${c}" stroke-width="1.6"/><circle cx="13" cy="7.5" r="1" fill="${c}"/>`,
+  olt:c=>`<rect x="1" y="1.5" width="14" height="5" rx="1" fill="none" stroke="${c}" stroke-width="1.4"/><path d="M8 6.5v3M8 9.5L3 14M8 9.5V14M8 9.5l5 4.5" stroke="${c}" stroke-width="1.3" fill="none"/>`,
+  servidor:c=>`<rect x="2" y="1.5" width="12" height="3.6" rx="1" fill="none" stroke="${c}" stroke-width="1.3"/><rect x="2" y="6.2" width="12" height="3.6" rx="1" fill="none" stroke="${c}" stroke-width="1.3"/><rect x="2" y="10.9" width="12" height="3.6" rx="1" fill="none" stroke="${c}" stroke-width="1.3"/>`,
+  otro:c=>`<rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="${c}" stroke-width="1.5"/>`,
+};
+function nodeSVG(n,b,isSel){
+  const V_=VENDORS[n.v];
+  let s=`<g class="nd" data-k="node" data-id="${esc(n.id)}" transform="translate(${b.x},${b.y})" style="cursor:${edit?'move':'pointer'}">`;
+  if(n.discovered) s+=`<rect x="-4" y="-4" width="${b.w+8}" height="${b.h+8}" rx="9" fill="none" stroke="#2563eb" stroke-width="2.4"/>`;
+  if(isSel) s+=`<rect x="-6" y="-6" width="${b.w+12}" height="${b.h+12}" rx="10" fill="#1d6fd8" fill-opacity=".10" stroke="#1d6fd8" stroke-width="2"/>`;
+  s+=`<rect width="${b.w}" height="${b.h}" rx="5" fill="${V_.f}" stroke="${V_.s}" stroke-width="1.5"${n.noSnmp?' stroke-dasharray="4 3"':''}/>`;
+  s+=`<rect width="5" height="${b.h}" rx="2" fill="${V_.s}"/>`;
+  s+=`<g transform="translate(13,7)">${ICONS[n.ty](V_.s)}</g>`;
+  s+=`<text class="t" x="35" y="19">${esc(n.label)}</text>`;
+  let y=19;
+  for(const [c,t] of n.d.lines){y+=13;const w=c==='i'&&/ra[ií]z|deshabilitad|ca[ií]d|down/i.test(t)?' w':'';
+    s+=`<text class="${c}${w}" x="13" y="${y}">${esc(t)}</text>`}
+  s+=`<title>${esc([n.label,n.ip,n.model,n.info,n.note].filter(Boolean).join('\n'))}</title></g>`;
+  return s;
+}
+function edgeLabelLines(e,r){
+  if(e.label!=null&&e.label!=='') return String(e.label).split('\n');
+  if(e.kind==='wifi'&&!e.ports.some(p=>p[0]||p[1])) return ['mesh (WiFi)'];
+  return e.ports.filter(p=>p[0]||p[1]).map(p=>r.flip?`${p[1]||'?'} \u2194 ${p[0]||'?'}`:`${p[0]||'?'} \u2194 ${p[1]||'?'}`);
+}
+function edgeSVG(e,isSel){
+  const r=route(e); if(!r) return '';
+  const d=pathD(r.pts);
+  let s=`<g data-k="edge" data-id="${esc(e.id)}"><path class="hit" d="${d}"/><path class="lk ${e.kind}${isSel?' sel':''}" d="${d}"/>`;
+  const lines=edgeLabelLines(e,r);
+  if(lines.length){
+    const p=r.pts,n=p.length;
+    // etiqueta sobre el último tramo (cerca del equipo destino)
+    let a=p[n-2],b=p[n-1],x,y,anchor='start';
+    if(r.mode==='v'||r.mode==='x'){a=p[1];b=p[2]||p[1];}
+    if(Math.abs(a.y-b.y)<.5){ // horizontal
+      const right=b.x>a.x; x=right?Math.min(a.x+6,b.x-6):Math.max(a.x-6,b.x+6); anchor=right?'start':'end'; y=a.y-4;
+      if(r.mode==='v'){x=(a.x+b.x)/2;anchor='middle'}
+      lines.forEach((t,i)=>{s+=`<text class="lbl" x="${x}" y="${y-(lines.length-1-i)*10.5}" text-anchor="${anchor}">${esc(t)}</text>`});
+    }else{ // vertical
+      x=a.x+6;y=(a.y+b.y)/2-(lines.length-1)*5;
+      lines.forEach((t,i)=>{s+=`<text class="lbl" x="${x}" y="${y+i*10.5}">${esc(t)}</text>`});
+    }
+  }
+  return s+'</g>';
+}
+function zoneSVG(z,isSel){
+  let s=`<g data-id="${esc(z.id)}">`;
+  s+=`<rect data-k="zone" data-id="${esc(z.id)}" x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" rx="10" fill="${z.color}" fill-opacity=".07" stroke="${z.color}" stroke-width="${isSel?2.6:1.6}"/>`;
+  s+=`<path data-k="zh" data-id="${esc(z.id)}" d="M${z.x} ${z.y+26}V${z.y+10}a10 10 0 0 1 10-10H${z.x+z.w-10}a10 10 0 0 1 10 10V${z.y+26}Z" fill="${z.color}" style="cursor:${edit?'move':'pointer'}"/>`;
+  s+=`<text class="zt" x="${z.x+12}" y="${z.y+18}" pointer-events="none">${esc(z.name)}</text></g>`;
+  return s;
+}
+function headerSVG(){
+  const h=V.header||{x:0,y:-120};
+  const kindsUsed=new Set(M.edges.filter(e=>visible(e.a)&&visible(e.b)).map(e=>e.kind));
+  const vend=new Set(Object.values(M.nodes).filter(n=>visible(n.id)).map(n=>n.v));
+  let s=`<g data-k="hdr" transform="translate(${h.x},${h.y})" style="cursor:${edit?'move':'default'}">`;
+  s+=`<rect x="-6" y="-6" width="${Math.max(520,tw(L.title,'700 18px '+FF)+40)}" height="100" fill="transparent"/>`;
+  s+=`<text class="ht" x="0" y="18">${esc(L.title)}${V.name&&L.views.length>1?` <tspan font-weight="500" font-size="13" fill="#5d6670">— ${esc(V.name)}</tspan>`:''}</text>`;
+  const sub=L.subtitle||defaultSubtitle();
+  s+=`<text class="hs" x="0" y="36">${esc(sub)}</text>`;
+  let x=0,y=58;
+  for(const k of ['ok','one','backup','manual','vpn','wifi']){ if(!kindsUsed.has(k)) continue;
+    s+=`<path class="lk ${k}" d="M${x} ${y-3}h36"/><text class="hl" x="${x+42}" y="${y}">${esc(KINDS[k])}</text>`;
+    x+=42+tw(KINDS[k],'9px '+FF)+22; }
+  x=0;y=80;
+  for(const k of Object.keys(VENDORS)){ if(!vend.has(k)) continue; const v=VENDORS[k];
+    s+=`<rect x="${x}" y="${y-9}" width="20" height="11" rx="2" fill="${v.f}" stroke="${v.s}" stroke-width="1.3"/><text class="hl" x="${x+26}" y="${y}">${esc(v.n)}</text>`;
+    x+=26+tw(v.n,'9px '+FF)+18;}
+  if(Object.values(M.nodes).some(n=>n.noSnmp&&visible(n.id))){s+=`<rect x="${x}" y="${y-9}" width="20" height="11" rx="2" fill="#fff" stroke="#777" stroke-dasharray="3 2"/><text class="hl" x="${x+26}" y="${y}">Borde punteado: no respondió SNMP</text>`;x+=230}
+  if(Object.values(M.nodes).some(n=>n.discovered&&visible(n.id))){s+=`<rect x="${x}" y="${y-9}" width="20" height="11" rx="2" fill="#fff" stroke="#2563eb" stroke-width="2"/><text class="hl" x="${x+26}" y="${y}">Contorno azul: detectado automáticamente</text>`}
+  return s+'</g>';
+}
+function defaultSubtitle(){return 'Fuente: CartoRed (SNMP, LLDP / CDP, ARP, IP neighbor)'+(raw&&raw._fecha?' · '+raw._fecha:'')+'. Etiqueta del enlace: puerto izquierda \u2194 puerto derecha.'}
+function bgSVG(forExport){
+  const b=V.bg; if(!b||!b.src) return '';
+  return `<image data-k="bg" href="${esc(b.src)}" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" opacity="${b.op??0.55}" preserveAspectRatio="none" style="pointer-events:${bgAdjust&&!forExport?'auto':'none'};cursor:move"/>`;
+}
+function handlesSVG(){
+  let s='';const u=1/Math.min(1.4,Math.max(vp.k,0.05)); // tamaño constante en pantalla
+  if(sel&&sel.t==='link'){
+    const e=M.edges.find(x=>x.id===sel.id); const r=e&&route(e);
+    if(r){
+      const g=V.edges[e.id]||{};
+      if(r.mode==='h'||r.mode==='v'){const p=r.raw,a=p[1],b=p[2];const cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
+        s+=`<rect data-k="mh" data-id="${esc(e.id)}" x="${cx-6*u}" y="${cy-6*u}" width="${12*u}" height="${12*u}" rx="${3*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${2*u}" style="cursor:${r.mode==='h'?'ew-resize':'ns-resize'}"><title>Arrastrá para mover el tramo. Doble clic sobre la línea agrega un punto de quiebre.</title></rect>`;}
+      (g.wps||[]).forEach((w,i)=>{s+=`<circle data-k="wp" data-id="${esc(e.id)}" data-i="${i}" cx="${w.x}" cy="${w.y}" r="${6*u}" fill="#1d6fd8" stroke="#fff" stroke-width="${2*u}" style="cursor:move"><title>Arrastrá el quiebre. Doble clic lo elimina.</title></circle>`});
+    }
+  }
+  if(sel&&sel.t==='zone'){const z=V.zones.find(z=>z.id===sel.id);
+    if(z) s+=`<rect data-k="zr" data-id="${esc(z.id)}" x="${z.x+z.w-7*u}" y="${z.y+z.h-7*u}" width="${14*u}" height="${14*u}" rx="${3*u}" fill="#fff" stroke="${z.color}" stroke-width="${2*u}" style="cursor:nwse-resize"/>`;}
+  if(bgAdjust&&V.bg){const b=V.bg;
+    s+=`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="none" stroke="#1d6fd8" stroke-dasharray="6 4" stroke-width="1.5" pointer-events="none"/>`;
+    s+=`<rect data-k="bgr" x="${b.x+b.w-9*u}" y="${b.y+b.h-9*u}" width="${18*u}" height="${18*u}" rx="${3*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${2*u}" style="cursor:nwse-resize"/>`;}
+  return s;
+}
+let rq=0;
+function render(){ if(rq) return; rq=requestAnimationFrame(()=>{rq=0;renderNow()}); }
+function renderNow(){
+  if(!L||!V) return;
+  $('#bgL').innerHTML=bgSVG();
+  $('#zonesL').innerHTML=V.zones.map(z=>zoneSVG(z,sel&&sel.t==='zone'&&sel.id===z.id)).join('');
+  computeTrunks();
+  $('#linksL').innerHTML=M.edges.map(e=>edgeSVG(e,sel&&sel.t==='link'&&sel.id===e.id)).join('');
+  $('#nodesL').innerHTML=Object.values(M.nodes).map(n=>{const b=box(n.id);return b?nodeSVG(n,b,(sel&&sel.t==='node'&&sel.id===n.id)||(linkMode&&linkMode.a===n.id)):''}).join('');
+  $('#hdrL').innerHTML=headerSVG();
+  $('#handlesL').innerHTML=edit?handlesSVG():'';
+  applyVP();
+}
+function applyVP(){vpG.setAttribute('transform',`translate(${vp.x},${vp.y}) scale(${vp.k})`);if(edit&&(sel||bgAdjust)&&Math.abs((applyVP.k||0)-vp.k)>1e-6){applyVP.k=vp.k;$('#handlesL').innerHTML=handlesSVG()}}
+
+/* ================== límites / zoom ================== */
+function boundsOf(v,nodesOnly){
+  let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity;
+  const add=(x,y,w,h)=>{x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x+w);y2=Math.max(y2,y+h)};
+  for(const [id,p] of Object.entries(v.pos)){const n=M.nodes[id];if(n&&!v.hidden.includes(id))add(p.x,p.y,n.d.w,n.d.h)}
+  if(!nodesOnly){
+    for(const z of v.zones) add(z.x,z.y,z.w,z.h);
+    if(v.bg&&v.bg.src) add(v.bg.x,v.bg.y,v.bg.w,v.bg.h);
+    if(v.header) add(v.header.x,v.header.y,520,92);
+    for(const g of Object.values(v.edges)) for(const w of g.wps||[]) add(w.x,w.y,1,1);
+  }
+  if(x1===Infinity) return {x:0,y:0,w:800,h:600};
+  return {x:x1,y:y1,w:x2-x1,h:y2-y1};
+}
+function fit(){
+  const b=boundsOf(V);const r=svg.getBoundingClientRect();const pad=30;
+  const k=Math.min(2,Math.max(0.05,Math.min((r.width-pad*2)/b.w,(r.height-pad*2)/b.h)));
+  vp.k=k;vp.x=(r.width-b.w*k)/2-b.x*k;vp.y=(r.height-b.h*k)/2-b.y*k;applyVP();
+}
+function zoomAt(f,cx,cy){const k=Math.min(4,Math.max(0.04,vp.k*f));const w=toWorldXY(cx,cy);vp.k=k;vp.x=cx-w.x*k;vp.y=cy-w.y*k;applyVP()}
+function toWorldXY(cx,cy){return {x:(cx-vp.x)/vp.k,y:(cy-vp.y)/vp.k}}
+function toWorld(ev){const r=svg.getBoundingClientRect();return toWorldXY(ev.clientX-r.left,ev.clientY-r.top)}
+
+/* ================== deshacer / guardar ================== */
+function snapshot(){return JSON.stringify(L)}
+function pushUndo(s){undoS.push(s||snapshot());if(undoS.length>60)undoS.shift();redoS=[];updUndo()}
+function updUndo(){$('#bUndo').disabled=!undoS.length;$('#bRedo').disabled=!redoS.length}
+function restoreSnap(s){const cur=L.cur;L=JSON.parse(s);V=L.views.find(v=>v.id===cur)||L.views[0];L.cur=V.id;buildModel();ensureViews();renderTabs();renderPanel();render();markDirty()}
+function doUndo(){if(!undoS.length)return;redoS.push(snapshot());restoreSnap(undoS.pop());updUndo()}
+function doRedo(){if(!redoS.length)return;undoS.push(snapshot());restoreSnap(redoS.pop());updUndo()}
+function setStatus(t,err){const s=$('#status');s.textContent=t;s.classList.toggle('err',!!err)}
+function markDirty(){dirty=true;setStatus('Cambios sin guardar…');clearTimeout(saveTimer);saveTimer=setTimeout(save,1000)}
+async function save(){
+  if(!L||!raw) return;
+  const body=JSON.stringify(L);
+  setStatus('Guardando…');
+  try{const r=await fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF':CSRF},body});
+    if(r.status===401) return irAlLogin();
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
+    dirty=false;setStatus('Guardado ✓');
+  }catch(err){setStatus('Error al guardar: '+err.message,true)}
+}
+function irAlLogin(){location.href='login.php?volver='+encodeURIComponent('plano.php?map='+MAP)}
+window.addEventListener('beforeunload',e=>{if(dirty){save();}});
+
+/* ================== interacción ================== */
+let drag=null, ultimoClic={};
+svg.addEventListener('pointerdown',ev=>{
+  $('#mExport').open=false;
+  if(!L||!V) return;
+  const t=ev.target.closest('[data-k]');const k=t&&t.dataset.k,id=t&&t.dataset.id;
+  const w=toWorld(ev);
+  const start={sx:ev.clientX,sy:ev.clientY,w,snap:null,moved:false};
+  if(ev.button===1||ev.button===2||(ev.button===0&&ev.getModifierState&&ev.getModifierState('Space'))){startPan(ev,start);return}
+  if(linkMode){
+    if(k==='node'){
+      if(!linkMode.a){linkMode.a=id;toast('Ahora hacé clic en el segundo equipo');render()}
+      else if(linkMode.a!==id){pushUndo();const l={id:uid('l'),a:linkMode.a,pa:'',b:id,pb:'',kind:'ok'};L.manual.links.push(l);
+        exitLinkMode();buildModel();const e=M.edges.find(e=>e.mids.includes(l.id));sel=e?{t:'link',id:e.id}:null;renderPanel();render();markDirty();}
+    }else exitLinkMode();
+    return;
+  }
+  if(k==='node'&&!edit){abrirEquipo(id);return}
+  // doble clic sobre un equipo (editando): el primer clic redibuja el equipo y el navegador pierde el dblclick
+  if(k==='node'){const ahora=Date.now();
+    if(ultimoClic.id===id&&ahora-ultimoClic.t<400){ultimoClic={};abrirEquipo(id);return}
+    ultimoClic={id,t:ahora};}
+  if(k==='node'){select('node',id);if(edit){
+      const ids=new Set([id]);
+      if(ev.shiftKey){const T=buildTree(Object.keys(M.nodes).filter(visible),pickRoot(Object.keys(M.nodes).filter(visible)));
+        const add=u=>{for(const c of T.kids[u]||[]){ids.add(c);add(c)}};add(id);}
+      drag={type:'move',ids:[...ids],...start};prepMove(drag);}
+  }
+  else if(k==='edge'){select('link',id)}
+  else if(k==='mh'&&edit){drag={type:'mh',id,...start};prepMh(drag)}
+  else if(k==='wp'&&edit){const g=V.edges[id];drag={type:'wp',id,i:+t.dataset.i,o:{...g.wps[+t.dataset.i]},...start}}
+  else if(k==='zh'){select('zone',id);if(edit){const z=V.zones.find(z=>z.id===id);
+      const ids=Object.keys(M.nodes).filter(n=>{const b=box(n);return b&&b.x+b.w/2>z.x&&b.x+b.w/2<z.x+z.w&&b.y+b.h/2>z.y&&b.y+b.h/2<z.y+z.h});
+      drag={type:'move',ids,zone:z,zo:{x:z.x,y:z.y},...start};prepMove(drag);}}
+  else if(k==='zr'&&edit){const z=V.zones.find(z=>z.id===id);drag={type:'zr',z,o:{w:z.w,h:z.h},...start}}
+  else if(k==='zone'){select('zone',id);startPan(ev,start);return}
+  else if(k==='bg'&&edit&&bgAdjust){drag={type:'bg',o:{x:V.bg.x,y:V.bg.y},...start}}
+  else if(k==='bgr'&&edit&&bgAdjust){drag={type:'bgr',o:{w:V.bg.w,h:V.bg.h},...start}}
+  else if(k==='hdr'&&edit){drag={type:'hdr',o:{...V.header},...start}}
+  else {if(sel){select(null)}startPan(ev,start);return}
+  if(drag) svg.setPointerCapture(ev.pointerId);
+});
+function startPan(ev,start){drag={type:'pan',o:{x:vp.x,y:vp.y},...start};svg.classList.add('panning');svg.setPointerCapture(ev.pointerId)}
+function prepMove(d){
+  d.o={};for(const id of d.ids)d.o[id]={...V.pos[id]};
+  const S=new Set(d.ids);d.eo={};
+  for(const e of M.edges){ if(!(S.has(e.a)&&S.has(e.b))) continue; const g=V.edges[e.id]; if(g) d.eo[e.id]=JSON.parse(JSON.stringify(g)); }
+  // quiebres dentro de la zona
+  if(d.zone) for(const [eid,g] of Object.entries(V.edges)) if(!d.eo[eid]&&g.wps&&g.wps.every(w=>w.x>d.zone.x&&w.x<d.zone.x+d.zone.w&&w.y>d.zone.y&&w.y<d.zone.y+d.zone.h)) d.eo[eid]=JSON.parse(JSON.stringify(g));
+}
+function prepMh(d){
+  const e=M.edges.find(e=>e.id===d.id);const r=route(e);d.mode=r.mode;
+  d.sibs=[{id:e.id,o:r.val}];
+  if(!d.shift){for(const o of M.edges){ if(o===e) continue; const ro=route(o); if(!ro||ro.mode!==r.mode||ro.src!==r.src||Math.abs(ro.val-r.val)>1) continue; d.sibs.push({id:o.id,o:ro.val}) }}
+}
+svg.addEventListener('pointermove',ev=>{
+  if(!drag) return;
+  const dxs=ev.clientX-drag.sx,dys=ev.clientY-drag.sy;
+  if(!drag.moved&&Math.hypot(dxs,dys)<3) return;
+  if(!drag.moved){drag.moved=true;if(drag.type!=='pan'){drag.snap=snapshot()}}
+  const dx=dxs/vp.k,dy=dys/vp.k;
+  switch(drag.type){
+    case 'pan':vp.x=drag.o.x+dxs;vp.y=drag.o.y+dys;applyVP();return;
+    case 'move':{
+      const lead=drag.ids[0]?drag.o[drag.ids[0]]:null;
+      let ddx=dx,ddy=dy;
+      if(lead){ddx=snap(lead.x+dx,ev)-lead.x;ddy=snap(lead.y+dy,ev)-lead.y}
+      else if(drag.zone){ddx=snap(drag.zo.x+dx,ev)-drag.zo.x;ddy=snap(drag.zo.y+dy,ev)-drag.zo.y}
+      for(const id of drag.ids)V.pos[id]={x:drag.o[id].x+ddx,y:drag.o[id].y+ddy};
+      for(const [eid,g] of Object.entries(drag.eo)){const n=JSON.parse(JSON.stringify(g));
+        if(n.mx!=null)n.mx+=ddx;if(n.my!=null)n.my+=ddy;if(n.wps)n.wps=n.wps.map(w=>({x:w.x+ddx,y:w.y+ddy}));V.edges[eid]=n}
+      if(drag.zone){drag.zone.x=drag.zo.x+ddx;drag.zone.y=drag.zo.y+ddy}
+      break;}
+    case 'mh':for(const s of drag.sibs){const g=V.edges[s.id]=V.edges[s.id]||{};const v=snap(s.o+(drag.mode==='h'?dx:dy),ev);if(drag.mode==='h')g.mx=v;else g.my=v}break;
+    case 'wp':{const g=V.edges[drag.id];g.wps[drag.i]={x:snap(drag.o.x+dx,ev),y:snap(drag.o.y+dy,ev)};break}
+    case 'zr':drag.z.w=Math.max(160,snap(drag.o.w+dx,ev));drag.z.h=Math.max(80,snap(drag.o.h+dy,ev));break;
+    case 'bg':V.bg.x=drag.o.x+dx;V.bg.y=drag.o.y+dy;break;
+    case 'bgr':{const ar=drag.o.h/drag.o.w;const w=Math.max(100,drag.o.w+dx);V.bg.w=w;V.bg.h=ev.shiftKey?Math.max(60,drag.o.h+dy):w*ar;break}
+    case 'hdr':V.header={x:snap(drag.o.x+dx,ev),y:snap(drag.o.y+dy,ev)};break;
+  }
+  render();
+});
+function endDrag(){
+  if(!drag) return;
+  svg.classList.remove('panning');
+  if(drag.moved&&drag.type!=='pan'){pushUndo(drag.snap);markDirty();if(sel)renderPanel()}
+  drag=null;
+}
+svg.addEventListener('pointerup',endDrag);svg.addEventListener('pointercancel',endDrag);
+svg.addEventListener('contextmenu',e=>e.preventDefault());
+svg.addEventListener('wheel',ev=>{ev.preventDefault();const r=svg.getBoundingClientRect();zoomAt(Math.exp(-ev.deltaY*0.0015),ev.clientX-r.left,ev.clientY-r.top)},{passive:false});
+svg.addEventListener('dblclick',ev=>{
+  if(!edit) return;   // sin editar, un clic ya abre la ventana del equipo
+  const t=ev.target.closest('[data-k]');if(!t) return;const k=t.dataset.k,id=t.dataset.id;const w=toWorld(ev);
+  if(k==='edge'||k==='mh'){
+    const e=M.edges.find(e=>e.id===id);const r=route(e);if(!r)return;
+    pushUndo();const g=V.edges[id]=V.edges[id]||{};
+    const p={x:snap(w.x),y:snap(w.y)};
+    if(!g.wps||!g.wps.length){
+      // convertir la ruta actual en quiebres editables: tomar las esquinas internas
+      const corners=r.pts.slice(1,-1);
+      g.wps=corners.length?corners.map(c=>({x:snap(c.x),y:snap(c.y)})):[p];
+      delete g.mx;delete g.my;
+      if(corners.length) insertWp(e,g,p);
+    }else insertWp(e,g,p);
+    select('link',id);markDirty();
+  }else if(k==='wp'){pushUndo();const g=V.edges[id];g.wps.splice(+t.dataset.i,1);if(!g.wps.length)delete V.edges[id];render();markDirty()}
+  else if(k==='node'){abrirEquipo(id)}
+  else if(k==='zh'){const f=$('#panel [data-f=name]');if(f){f.focus();f.select()}}
+});
+function insertWp(e,g,p){
+  const A=box(e.a),B=box(e.b);const s={x:A.x+A.w/2,y:A.y+A.h/2},t={x:B.x+B.w/2,y:B.y+B.h/2};
+  let best=0,bl=Infinity;const pts=[s,...g.wps,t];
+  for(let i=0;i<=g.wps.length;i++){const a=pts[i],b=pts[i+1];const l=Math.hypot(p.x-a.x,p.y-a.y)+Math.hypot(b.x-p.x,b.y-p.y)-Math.hypot(b.x-a.x,b.y-a.y);if(l<bl){bl=l;best=i}}
+  g.wps.splice(best,0,p);
+}
+// Ventana del equipo (la misma del visor: datos, solapa Config para editarlo como host, ocultar, actualizar)
+function abrirEquipo(id){
+  const n=M.nodes[id];
+  if(!n) return;
+  if(n.manual){select('node',id);toast('Equipo manual del plano: se edita en el panel de la derecha.');return}
+  const f=$('#ifEquipo');
+  f.src='viewer.php?map='+encodeURIComponent(MAP)+'&equipo='+encodeURIComponent(id)+'&embebido=1';
+  $('#dlgEquipo').hidden=false;
+}
+window.addEventListener('message',ev=>{
+  if(ev.origin!==location.origin||!ev.data||ev.data.tipo!=='equipo-cerrado') return;
+  $('#dlgEquipo').hidden=true;
+  // se deja unos segundos para que termine un pedido en curso (ej. "Actualizar mapa ahora")
+  setTimeout(()=>{if($('#dlgEquipo').hidden)$('#ifEquipo').src='about:blank'},5000);
+  $('#bReload').onclick();   // nombre o tipo pueden haber cambiado
+});
+function select(t,id){sel=t?{t,id}:null;renderPanel();render()}
+function exitLinkMode(){linkMode=null;document.body.classList.remove('linkmode');$('#bLink').classList.remove('on');render()}
+
+document.addEventListener('keydown',ev=>{
+  const inField=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'&&!inField&&edit){ev.preventDefault();ev.shiftKey?doRedo():doUndo()}
+  else if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='y'&&!inField&&edit){ev.preventDefault();doRedo()}
+  else if(ev.key==='Escape'){if(linkMode)exitLinkMode();else if(bgAdjust){bgAdjust=false;renderPanel();render()}else select(null)}
+  else if((ev.key==='Delete'||ev.key==='Backspace')&&!inField&&edit&&sel){deleteSel()}
+});
+
+/* ================== panel lateral ================== */
+function renderPanel(){
+  const P=$('#panel');if(!L){P.innerHTML='';return}
+  const dis=edit?'':'disabled';
+  let h='';
+  if(sel&&sel.t==='node'&&M.nodes[sel.id]){
+    const n=M.nodes[sel.id];
+    h+=`<h3>${esc(n.label)}</h3><div class="sub">${esc(TYPES[n.ty])} · ${esc(VENDORS[n.v].n)}${n.manual?' · manual':''}</div>`;
+    if(!n.manual) h+=`<div class="row" style="margin-top:0"><button class="btn on" data-a="equipo" style="flex:1">Editar equipo…</button></div>
+      <div class="hint" style="margin-top:8px;padding-top:0;border:0">Abre la ventana del equipo (datos, <b>Config</b> para guardarlo como host, ocultar, actualizar). También con doble clic.</div>
+      <label style="margin-top:14px;font-weight:600;color:var(--text)">Solo cómo se ve en este plano</label>`;
+    h+=fld('Nombre visible','label',n.label,dis)+fld('IP','ip',n.ip,dis)+fld('Modelo / plataforma','model',n.model,dis)+fld('Detalle (STP, estado…)','info',n.info,dis);
+    h+=`<label>Marca (color)</label><select data-f="vendor" ${dis}>${Object.entries(VENDORS).map(([k,v])=>`<option value="${k}" ${k===n.v?'selected':''}>${esc(v.n)}</option>`).join('')}</select>`;
+    h+=`<label>Tipo (icono)</label><select data-f="typeOv" ${dis}>${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${k===n.ty?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+    h+=`<label>Notas (ubicación, contacto…)</label><textarea data-f="note" ${dis}>${esc(n.note||'')}</textarea>`;
+    h+=`<label class="chk"><input type="checkbox" data-f="noSnmp" ${n.noSnmp?'checked':''} ${dis}> Borde punteado (no responde SNMP)</label>`;
+    if(edit) h+=`<div class="row"><button class="btn" data-a="hide">Ocultar en esta vista</button><button class="btn" data-a="root">Usar como raíz</button>${n.manual?'<button class="btn danger" data-a="del">Eliminar</button>':''}${L.ov.nodes[n.id]?'<button class="btn" data-a="reset">Quitar cambios</button>':''}</div>`;
+    const nb=M.edges.filter(e=>e.a===n.id||e.b===n.id);
+    if(nb.length) h+=`<div class="hint"><b>Conexiones (${nb.length})</b><ul>${nb.map(e=>{const o=e.a===n.id?e.b:e.a;const ps=e.ports.map(p=>e.a===n.id?`${p[0]||'?'} → ${p[1]||'?'}`:`${p[1]||'?'} → ${p[0]||'?'}`).join(', ');return `<li>${esc(M.nodes[o].label)} <span style="color:var(--muted)">${esc(ps)}</span></li>`}).join('')}</ul></div>`;
+  }else if(sel&&sel.t==='link'&&M.edges.find(e=>e.id===sel.id)){
+    const e=M.edges.find(e=>e.id===sel.id);
+    h+=`<h3>Enlace</h3><div class="sub">${esc(M.nodes[e.a].label)} \u2194 ${esc(M.nodes[e.b].label)}</div>`;
+    h+=`<label>Tipo de línea</label><select data-f="kind" ${dis}>${Object.entries(KINDS).map(([k,v])=>`<option value="${k}" ${k===e.kind?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+    if(e.manual&&e.mids.length===1){const l=L.manual.links.find(l=>l.id===e.mids[0]);const fl=l.a!==e.a;
+      h+=fld(`Puerto en ${M.nodes[e.a].label}`,'pa',fl?l.pb:l.pa,dis)+fld(`Puerto en ${M.nodes[e.b].label}`,'pb',fl?l.pa:l.pb,dis);}
+    h+=`<label>Etiqueta (vacío = puertos detectados)</label><textarea data-f="elabel" ${dis} placeholder="${esc(e.ports.map(p=>p.join(' \u2194 ')).join('\n'))}">${esc(e.label||'')}</textarea>`;
+    if(edit) h+=`<div class="row"><button class="btn" data-a="straight">Enderezar (ruta automática)</button>${e.manual?'<button class="btn danger" data-a="dellink">Eliminar enlace</button>':''}</div>`;
+    h+=`<div class="hint"><b>Doblar la línea:</b><ul><li>Arrastrá el cuadradito blanco para correr el tramo (se mueven juntos los enlaces que comparten la misma "barra"; con <b>Shift</b> solo este).</li><li><b>Doble clic</b> sobre la línea agrega un quiebre; arrastrá los puntos azules.</li><li>Doble clic sobre un punto azul lo elimina.</li></ul></div>`;
+  }else if(sel&&sel.t==='zone'&&V.zones.find(z=>z.id===sel.id)){
+    const z=V.zones.find(z=>z.id===sel.id);
+    h+=`<h3>Zona</h3>`+fld('Nombre (ej. Rack Pediatría)','name',z.name,dis);
+    h+=`<label>Color</label><div class="swatches">${ZCOLORS.map(c=>`<button data-zc="${c}" style="background:${c}" class="${c===z.color?'on':''}" ${dis} aria-label="color ${c}"></button>`).join('')}</div>`;
+    if(edit) h+=`<div class="row"><button class="btn danger" data-a="delzone">Eliminar zona</button></div>`;
+    h+=`<div class="hint">Arrastrá la <b>franja de color</b> para mover la zona junto con los equipos que tiene adentro. La esquina inferior derecha cambia el tamaño.</div>`;
+  }else{
+    h+=`<h3>${esc(L.title)}</h3><div class="sub">Vista: ${esc(V.name)} · ${Object.keys(M.nodes).filter(visible).length} equipos · ${M.edges.length} enlaces</div>`;
+    h+=fld('Título del mapa','title',L.title,dis,'map')+fld('Subtítulo / fuente','subtitle',L.subtitle,dis,'map');
+    if(edit){
+      h+=`<label>Vista</label><div class="row" style="margin-top:0"><button class="btn" data-a="renview">Renombrar vista</button>${L.views.length>1?'<button class="btn danger" data-a="delview">Eliminar vista</button>':''}</div>`;
+      h+=`<label>Plano de fondo</label>`;
+      if(V.bg&&V.bg.src){
+        h+=`<div class="row" style="margin-top:0"><button class="btn ${bgAdjust?'on':''}" data-a="bgadj">${bgAdjust?'Listo':'Mover / escalar fondo'}</button><button class="btn" data-a="bgchange">Cambiar…</button><button class="btn danger" data-a="bgdel">Quitar</button></div>`;
+        h+=`<label>Transparencia del fondo</label><input type="range" min="0.1" max="1" step="0.05" value="${V.bg.op??0.55}" data-f="bgop" style="width:100%">`;
+      }else h+=`<div class="row" style="margin-top:0"><button class="btn" data-a="bgchange">Cargar imagen o PDF…</button></div>`;
+      const hid=V.hidden.filter(id=>M.nodes[id]);
+      if(hid.length) h+=`<label>Ocultos en esta vista</label>${hid.map(id=>`<div class="row" style="margin-top:4px;align-items:center"><span style="flex:1">${esc(M.nodes[id].label)}</span><button class="btn" data-show="${esc(id)}">Mostrar</button></div>`).join('')}`;
+    }
+    h+=`<div class="hint"><b>Cómo se usa</b><ul>
+      <li><b>Clic en un equipo</b>: abre su ventana (la misma del visor, con <b>Config</b> para editarlo).</li>
+      <li><b>Editar</b> habilita mover equipos, zonas y líneas (ahí, doble clic abre la ventana del equipo). Los cambios se guardan solos.</li>
+      <li>Arrastrá un equipo; con <b>Shift</b> arrastrás también todo lo que cuelga de él.</li>
+      <li><b>+ Zona</b> crea un rectángulo (rack, sala, piso). Lo que quede adentro se mueve con la zona.</li>
+      <li><b>Fondo…</b> carga un plano del edificio (imagen o PDF) para ubicar los equipos encima.</li>
+      <li>Cada <b>vista</b> tiene sus propias posiciones: "Lógico" para el árbol, "Plano físico" para ubicar por sala. Podés crear más (ej. un piso por vista).</li>
+      <li>Rueda del mouse: zoom. Arrastrar el fondo: desplazar.</li></ul></div>`;
+    h+=`<div class="hint">Se guarda en el servidor para todos los usuarios.${raw&&raw._fecha?` Datos publicados: ${esc(raw._fecha)}.`:''}</div>`;
+  }
+  P.innerHTML=h;
+}
+function fld(lbl,f,val,dis,scope){return `<label>${esc(lbl)}</label><input type="text" data-f="${f}" ${scope?`data-s="${scope}"`:''} value="${esc(val||'')}" ${dis}>`}
+let fieldSnap=null;
+$('#panel').addEventListener('focusin',e=>{if(e.target.dataset.f)fieldSnap=snapshot()});
+$('#panel').addEventListener('input',e=>{
+  const f=e.target.dataset.f;if(!f||!edit) return;
+  if(fieldSnap){pushUndo(fieldSnap);fieldSnap=null}
+  const val=e.target.type==='checkbox'?e.target.checked:e.target.value;
+  if(e.target.dataset.s==='map'){L[f]=val}
+  else if(f==='bgop'){V.bg.op=+val}
+  else if(sel&&sel.t==='node'){
+    const n=M.nodes[sel.id];
+    if(n.manual){L.manual.nodes[n.id][f]=val}
+    else{const o=L.ov.nodes[n.id]=L.ov.nodes[n.id]||{};o[f]=val}
+    buildModel();
+  }else if(sel&&sel.t==='link'){
+    const e2=M.edges.find(x=>x.id===sel.id);
+    if(f==='kind'||f==='elabel'){const o=L.ov.links[e2.id]=L.ov.links[e2.id]||{};o[f==='kind'?'kind':'label']=val;
+      if(f==='kind'&&e2.manual) for(const mid of e2.mids){const l=L.manual.links.find(l=>l.id===mid);if(l)l.kind=val}}
+    else{const l=L.manual.links.find(l=>l.id===e2.mids[0]);const fl=l.a!==e2.a;const key=(f==='pa')!==fl?'pa':'pb';l[key]=val}
+    const id=e2.id;buildModel();
+    if(!M.edges.find(x=>x.id===id)){const ne=M.edges.find(x=>x.mids.includes(e2.mids[0]));if(ne){if(V.edges[id]){V.edges[ne.id]=V.edges[id]}sel={t:'link',id:ne.id}}}
+  }else if(sel&&sel.t==='zone'){const z=V.zones.find(z=>z.id===sel.id);z[f]=val}
+  if(e.target.tagName==='SELECT'||e.target.type==='checkbox') renderPanel();
+  render();markDirty();
+});
+$('#panel').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.zc){const z=V.zones.find(z=>z.id===sel.id);pushUndo();z.color=b.dataset.zc;renderPanel();render();markDirty();return}
+  if(b.dataset.show){pushUndo();V.hidden=V.hidden.filter(x=>x!==b.dataset.show);placeNew(V);renderPanel();render();markDirty();return}
+  const a=b.dataset.a;if(!a)return;
+  switch(a){
+    case 'equipo':abrirEquipo(sel.id);return;
+    case 'hide':pushUndo();V.hidden.push(sel.id);sel=null;break;
+    case 'root':if(!confirm('¿Usar este equipo como raíz y reordenar la vista actual? Se pierden las posiciones manuales de esta vista.'))return;pushUndo();L.root=sel.id;autoLayout(V);setTimeout(fit,30);break;
+    case 'del':pushUndo();delete L.manual.nodes[sel.id];L.manual.links=L.manual.links.filter(l=>l.a!==sel.id&&l.b!==sel.id);for(const v of L.views)delete v.pos[sel.id];sel=null;buildModel();break;
+    case 'reset':pushUndo();delete L.ov.nodes[sel.id];buildModel();break;
+    case 'straight':pushUndo();delete V.edges[sel.id];break;
+    case 'dellink':deleteSel();return;
+    case 'delzone':deleteSel();return;
+    case 'renview':{const n=prompt('Nombre de la vista',V.name);if(n){pushUndo();V.name=n;renderTabs()}break}
+    case 'delview':if(!confirm(`¿Eliminar la vista "${V.name}"?`))return;pushUndo();L.views=L.views.filter(v=>v!==V);V=L.views[0];L.cur=V.id;renderTabs();setTimeout(fit,30);break;
+    case 'bgadj':bgAdjust=!bgAdjust;break;
+    case 'bgchange':$('#fBg').click();return;
+    case 'bgdel':if(!confirm('¿Quitar el plano de fondo de esta vista?'))return;pushUndo();V.bg=null;bgAdjust=false;break;
+  }
+  renderPanel();render();markDirty();
+});
+function deleteSel(){
+  if(!sel) return;
+  if(sel.t==='zone'){pushUndo();V.zones=V.zones.filter(z=>z.id!==sel.id)}
+  else if(sel.t==='link'){const e=M.edges.find(x=>x.id===sel.id);if(!e||!e.manual){toast('Los enlaces detectados no se pueden borrar; podés cambiarles el tipo.');return}
+    pushUndo();L.manual.links=L.manual.links.filter(l=>!e.mids.includes(l.id));delete L.ov.links[e.id];buildModel()}
+  else if(sel.t==='node'){const n=M.nodes[sel.id];if(!n.manual){toast('Los equipos detectados no se borran: usá "Ocultar en esta vista".');return}
+    pushUndo();delete L.manual.nodes[n.id];L.manual.links=L.manual.links.filter(l=>l.a!==n.id&&l.b!==n.id);buildModel()}
+  sel=null;renderPanel();render();markDirty();
+}
+
+/* ================== barra superior ================== */
+function renderTabs(){
+  $('#tabs').innerHTML=L.views.map(v=>`<button data-v="${esc(v.id)}" class="${v===V?'on':''}">${esc(v.name)}</button>`).join('');
+}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const v=L.views.find(v=>v.id===b.dataset.v);if(!v||v===V)return;
+  V=v;L.cur=v.id;sel=null;bgAdjust=false;renderTabs();renderPanel();renderNow();fit();save()});
+$('#bAddView').onclick=()=>{const n=prompt('Nombre de la nueva vista (ej. "Planta alta")');if(!n)return;pushUndo();
+  const v=mkView(uid('v'),n);v.pos=JSON.parse(JSON.stringify(V.pos));v.header={...V.header};v.laid=true;L.views.push(v);V=v;L.cur=v.id;renderTabs();renderPanel();render();markDirty()};
+$('#bEdit').onclick=()=>{edit=!edit;document.body.classList.toggle('editing',edit);$('#bEdit').classList.toggle('on',edit);if(!edit){exitLinkMode();bgAdjust=false}renderPanel();render()};
+$('#bZone').onclick=()=>{
+  pushUndo();const r=svg.getBoundingClientRect();const c=toWorldXY(r.width/2,r.height/2);
+  const z={id:uid('z'),name:'Nueva zona',color:ZCOLORS[V.zones.length%ZCOLORS.length],x:snap(c.x-200),y:snap(c.y-120),w:400,h:240};
+  V.zones.push(z);select('zone',z.id);markDirty();setTimeout(()=>{const f=$('#panel [data-f=name]');if(f){f.focus();f.select()}},30);
+};
+$('#bLink').onclick=()=>{if(linkMode){exitLinkMode();return}linkMode={a:null};document.body.classList.add('linkmode');$('#bLink').classList.add('on');toast('Hacé clic en el primer equipo (Esc para cancelar)')};
+$('#bNode').onclick=()=>{
+  const name=prompt('Nombre del equipo');if(!name)return;
+  const id='m:'+name.trim();if(M.nodes[id]||M.nodes[name]){toast('Ya existe un equipo con ese nombre');return}
+  pushUndo();L.manual.nodes[id]={label:name.trim(),ip:'',model:''};
+  const r=svg.getBoundingClientRect();const c=toWorldXY(r.width/2,r.height/2);
+  buildModel();for(const v of L.views)v.pos[id]={x:snap(c.x-90),y:snap(c.y-20)};
+  select('node',id);markDirty();
+};
+$('#bLayout').onclick=()=>{if(!confirm(`¿Reordenar automáticamente la vista "${V.name}"? Se reemplazan las posiciones y quiebres de esta vista (podés deshacer).`))return;pushUndo();autoLayout(V);render();setTimeout(fit,30);markDirty()};
+$('#bUndo').onclick=doUndo;$('#bRedo').onclick=doRedo;
+$('#bBg').onclick=()=>$('#fBg').click();
+$('#zIn').onclick=()=>{const r=svg.getBoundingClientRect();zoomAt(1.25,r.width/2,r.height/2)};
+$('#zOut').onclick=()=>{const r=svg.getBoundingClientRect();zoomAt(0.8,r.width/2,r.height/2)};
+$('#zFit').onclick=fit;
+$('#mExport').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(!b)return;$('#mExport').open=false;
+  ({png:exportPNG,svg:exportSVG,print:exportPrint,backup:exportBackup,restore:()=>$('#fRestore').click()})[b.dataset.x]()});
+$('#mapSel').onchange=e=>{location.href='plano.php?map='+encodeURIComponent(e.target.value)};
+
+/* ================== archivos ================== */
+$('#fRestore').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const j=JSON.parse(await f.text());if(!j.views)throw new Error('no es un respaldo de diseño');if(L)pushUndo();L=j;startWith();markDirty();toast('Diseño restaurado')}
+  catch(err){alert('No pude restaurar: '+err.message)}};
+$('#fBg').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    setStatus('Procesando plano…');
+    const src=/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name)?await pdfToImage(f):await shrinkImage(f);
+    const img=await loadImg(src.url);
+    pushUndo();
+    const b=boundsOf(V,true);const w=Math.max(b.w,800);const h=w*img.height/img.width;
+    V.bg={src:src.url,x:V.bg?V.bg.x:b.x-40,y:V.bg?V.bg.y:b.y-40,w:V.bg?V.bg.w:w+80,h:V.bg?V.bg.w*img.height/img.width:h+80*img.height/img.width,op:V.bg?V.bg.op:0.55};
+    bgAdjust=true;if(!edit)$('#bEdit').click();renderPanel();render();fit();markDirty();
+    toast('Fondo cargado. Arrastralo y usá la esquina para escalarlo; luego tocá "Listo".',4500);
+  }catch(err){alert('No pude cargar el plano: '+err.message);setStatus('')}};
+function loadImg(u){return new Promise((ok,ko)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>ko(new Error('imagen inválida'));i.src=u})}
+async function shrinkImage(f){
+  const url=URL.createObjectURL(f);const img=await loadImg(url);
+  const max=3200;const k=Math.min(1,max/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
+  return {url:c.toDataURL('image/jpeg',0.85)};
+}
+async function pdfToImage(f){
+  if(!window.pdfjsLib){await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';s.onload=ok;s.onerror=()=>ko(new Error('no se pudo cargar el lector de PDF (requiere Internet). Convertí el PDF a PNG/JPG.'));document.head.appendChild(s)});
+    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}
+  const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;const page=await pdf.getPage(1);
+  const v0=page.getViewport({scale:1});const scale=Math.min(4,3200/Math.max(v0.width,v0.height));const vw=page.getViewport({scale});
+  const c=document.createElement('canvas');c.width=vw.width;c.height=vw.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  await page.render({canvasContext:x,viewport:vw}).promise;
+  return {url:c.toDataURL('image/jpeg',0.85)};
+}
+function download(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+function fileBase(){return (L.title||'mapa').replace(/[^\w\-áéíóúñ ]+/gi,'').trim().replace(/\s+/g,'-')+'-'+V.name.replace(/\s+/g,'-')}
+function exportMarkup(){
+  const keepSel=sel,keepAdj=bgAdjust;sel=null;bgAdjust=false;computeTrunks();
+  const b=boundsOf(V);const pad=24;const x=b.x-pad,y=b.y-pad,w=b.w+pad*2,h=b.h+pad*2;
+  const body=bgSVG(true)+V.zones.map(z=>zoneSVG(z,false)).join('')+M.edges.map(e=>edgeSVG(e,false)).join('')+
+    Object.values(M.nodes).map(n=>{const bb=box(n.id);return bb?nodeSVG(n,bb,false):''}).join('')+headerSVG();
+  sel=keepSel;bgAdjust=keepAdj;
+  return {w,h,s:`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${x} ${y} ${w} ${h}" width="${Math.round(w)}" height="${Math.round(h)}"><style>${DIAG_CSS}</style><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff"/>${body}</svg>`};
+}
+function exportSVG(){const m=exportMarkup();download(fileBase()+'.svg',new Blob([m.s],{type:'image/svg+xml'}))}
+async function exportPNG(){
+  const m=exportMarkup();const url=URL.createObjectURL(new Blob([m.s],{type:'image/svg+xml'}));
+  try{const img=await loadImg(url);const k=Math.min(2,12000/Math.max(m.w,m.h));
+    const c=document.createElement('canvas');c.width=Math.round(m.w*k);c.height=Math.round(m.h*k);const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);
+    c.toBlob(bl=>download(fileBase()+'.png',bl),'image/png');}
+  catch(err){alert('No se pudo generar el PNG: '+err.message)}finally{URL.revokeObjectURL(url)}
+}
+function exportPrint(){
+  const m=exportMarkup();const w=window.open('','_blank');if(!w){alert('El navegador bloqueó la ventana emergente');return}
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(L.title)} — ${esc(V.name)}</title><style>@page{size:${m.w>m.h?'landscape':'portrait'};margin:8mm}html,body{margin:0}svg{width:100%;height:auto;max-height:100vh}</style></head><body>${m.s}<script>setTimeout(()=>print(),300)<\/script></body></html>`);w.document.close();
+}
+function exportBackup(){download(`plano-${MAP}-${new Date().toISOString().slice(0,10)}.json`,new Blob([JSON.stringify(L,null,1)],{type:'application/json'}))}
+
+/* ================== inicio ================== */
+function setTopo(t){raw=t;if(!L)L=newLayout();startWith()}
+function startWith(){
+  if(!L.views||!L.views.length) L.views=[mkView('logica','Lógico')];
+  L.ov=L.ov||{nodes:{},links:{}};L.manual=L.manual||{nodes:{},links:[]};
+  for(const v of L.views){v.pos=v.pos||{};v.edges=v.edges||{};v.zones=v.zones||[];v.hidden=v.hidden||[]}
+  V=L.views.find(v=>v.id===L.cur)||L.views[0];L.cur=V.id;
+  buildModel();
+  const added=ensureViews();
+  $('#empty').style.display=raw||Object.keys(L.manual.nodes).length?'none':'flex';
+  renderTabs();renderPanel();renderNow();fit();updUndo();
+  if(added&&undoS.length===0&&dirty===false&&L._seen) toast(`${added} equipo(s) nuevo(s) ubicados automáticamente`);
+  L._seen=true;
+}
+async function leerTopo(){
+  const r=await fetch(`${DATOS}?map=${encodeURIComponent(MAP)}`,{cache:'no-store',credentials:'same-origin'});
+  if(r.status===401){irAlLogin();throw new Error('sesión vencida')}
+  if(r.status===404) return null;
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  const t=parseTopo(await r.json());
+  const lm=r.headers.get('Last-Modified');
+  t._fecha=lm?new Date(lm).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'}):'';
+  t._src='mapa publicado '+MAP;
+  return t;
+}
+async function init(){
+  setStatus('Cargando…');
+  try{
+    const [t,r]=await Promise.all([leerTopo(),fetch(`${API}?map=${encodeURIComponent(MAP)}`,{cache:'no-store',credentials:'same-origin'})]);
+    if(r.status===401) return irAlLogin();
+    const j=await r.json();
+    serverMode=true;raw=t;
+    L=j.layout&&j.layout.views?j.layout:null;
+    mapsList=j.maps||[];
+    if(mapsList.length>1){const sl=$('#mapSel');sl.style.display='';sl.innerHTML=mapsList.map(m=>`<option ${m===MAP?'selected':''}>${esc(m)}</option>`).join('');}
+  }catch(err){setStatus('No se pudo cargar: '+err.message,true);return}
+  if(!L) L=newLayout();
+  if(!raw){$('#empty').style.display='flex';renderTabs();renderPanel();setStatus('');return}
+  startWith();
+  setStatus('Listo');
+}
+$('#bReload').onclick=async()=>{
+  try{setStatus('Leyendo el mapa publicado…');const t=await leerTopo();if(!t){toast('El mapa no está publicado');return}
+    const antes=raw?Object.keys(raw.nodes).length:0;raw=t;startWith();
+    toast(`Datos actualizados: ${Object.keys(t.nodes).length} equipos${antes?` (antes ${antes})`:''}`);setStatus('Listo')}
+  catch(err){setStatus('No se pudo leer: '+err.message,true)}
+};
+window.addEventListener('resize',()=>{if(V)applyVP()});
+
+init();
+</script>
+</body>
+</html>
