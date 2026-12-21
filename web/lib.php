@@ -72,7 +72,7 @@ function requiere_login() {
 }
 function volver_seguro($v) {
     // solo paginas de esta carpeta (nada de https://otro-sitio o //otro)
-    return is_string($v) && preg_match('#^(index|admin|viewer|plano|nuevo|usuarios|comunidades|proxys)\.php(\?[^\s<>"]*)?$#', $v) ? $v : 'index.php';
+    return is_string($v) && preg_match('#^(index|admin|viewer|plano|nuevo|usuarios|comunidades|proxys|macs)\.php(\?[^\s<>"]*)?$#', $v) ? $v : 'index.php';
 }
 
 // Estilos comunes (menu, botones, formularios) y menu superior
@@ -86,7 +86,7 @@ function cabeza($titulo) { ?>
 <?php }
 function menu($activo) {
     $u = usuario_actual();
-    $items = ['mapas' => ['index.php', 'Mapas'], 'hosts' => ['admin.php', 'Hosts'], 'comunidades' => ['comunidades.php', 'Comunidades SNMP'],
+    $items = ['mapas' => ['index.php', 'Mapas'], 'hosts' => ['admin.php', 'Hosts'], 'macs' => ['macs.php', 'Tablas MAC'], 'comunidades' => ['comunidades.php', 'Comunidades SNMP'],
               'proxys' => ['proxys.php', 'Proxys'], 'usuarios' => ['usuarios.php', 'Usuarios']]; ?>
 <header class="barra">
   <a class="marca" href="index.php">

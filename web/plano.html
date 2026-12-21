@@ -49,6 +49,8 @@ main{flex:1;display:flex;min-height:0}
 #stage{flex:1;position:relative;overflow:hidden;background:var(--grid)}
 #svg{width:100%;height:100%;display:block;touch-action:none;user-select:none;background:var(--paper)}
 #svg.panning{cursor:grabbing}
+body.editing #svg{cursor:crosshair}
+.selbox{fill:#1d6fd8;fill-opacity:.08;stroke:#1d6fd8;stroke-width:1.2;stroke-dasharray:5 3;pointer-events:none}
 body.linkmode #svg{cursor:crosshair}
 aside#panel{width:300px;flex:none;background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px 14px}
 aside h3{margin:2px 0 10px;font-size:14px}
@@ -166,7 +168,7 @@ const VENDORS={
   otro:{n:'Otro',f:'#eeeeee',s:'#808080',re:null},
 };
 const TYPES={router:'Router',switch:'Switch',acceso:'Switch de acceso',olt:'OLT',ap:'Antena / access point',servidor:'Servidor',nube:'Nube / VPN',otro:'Otro'};
-const KINDS={ok:'Confirmado desde los dos equipos',one:'Visto desde un solo lado',backup:'Respaldo RSTP',manual:'Enlace manual',vpn:'Túnel VPN',wifi:'Inalámbrico (mesh / radio)'};
+const KINDS={ok:'Confirmado desde los dos equipos',one:'Visto desde un solo lado',backup:'Respaldo RSTP',manual:'Enlace manual',mac:'Deducido por tabla MAC',vpn:'Túnel VPN',wifi:'Inalámbrico (mesh / radio)'};
 const ZCOLORS=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2','#64748b'];
 const DIAG_CSS=`
 text{font-family:${FF}}
@@ -180,6 +182,7 @@ text{font-family:${FF}}
 .lk.one{stroke:#d9822b;stroke-dasharray:6 4}
 .lk.backup{stroke:#e0a100;stroke-dasharray:2 4;stroke-width:2.4;stroke-linecap:round}
 .lk.manual{stroke:#8b5cf6}
+.lk.mac{stroke:#4a7fb5;stroke-dasharray:1.5 3.5;stroke-width:2.2;stroke-linecap:round}
 .lk.vpn{stroke:#7b3fa6;stroke-dasharray:9 3 2 3}
 .lk.wifi{stroke:#d9822b;stroke-dasharray:3 3}
 .lk.sel{stroke-width:3.2}
@@ -198,6 +201,7 @@ let L=null;             // diseño persistente
 let V=null;             // vista actual
 let M={nodes:{},edges:[]}; // modelo combinado
 let serverMode=false, edit=false, sel=null, linkMode=null, bgAdjust=false;
+let multi=new Set();   // equipos seleccionados juntos (editando): recuadro, Ctrl+clic o Ctrl+A
 let undoS=[], redoS=[];
 let vp={x:40,y:40,k:1};
 let dirty=false, saveTimer=null, mapsList=[];
@@ -253,17 +257,18 @@ function parseTopo(j){
       for(const c of conns){
         const lp=limpiarPuerto(Array.isArray(c)?c[0]:(c&&c.local)),rp=limpiarPuerto(Array.isArray(c)?c[1]:(c&&c.remote));
         const k=name<peer?`${name}\u0001${lp}\u0001${peer}\u0001${rp}`:`${peer}\u0001${rp}\u0001${name}\u0001${lp}`;
-        let r=seen.get(k); if(!r){r={sides:new Set(),backup:false,manual:false};seen.set(k,r)}
+        let r=seen.get(k); if(!r){r={sides:new Set(),backup:false,manual:false,mac:false};seen.set(k,r)}
         r.sides.add(name);
         if(p.rstp==='respaldo'||/respaldo RSTP/.test(JSON.stringify(c))) r.backup=true;
         if(p.manual) r.manual=true;
+        if(p.por_mac) r.mac=true;
       }
     }
   }
   for(const [k,r] of seen){
     const [a,pa,b,pb]=k.split('\u0001');
     if(a===b) continue;
-    links.push({a,pa,b,pb,kind:r.backup?'backup':r.manual?'manual':(r.sides.size>=2?'ok':'one')});
+    links.push({a,pa,b,pb,kind:r.backup?'backup':r.manual?'manual':r.mac?'mac':(r.sides.size>=2?'ok':'one')});
   }
   for(const n of Object.values(nodes)){ if(!n._own) n.noSnmp=true; delete n._own; }
   if(!Object.keys(nodes).length) throw new Error('El mapa no tiene equipos');
@@ -553,7 +558,7 @@ function headerSVG(){
   const sub=L.subtitle||defaultSubtitle();
   s+=`<text class="hs" x="0" y="36">${esc(sub)}</text>`;
   let x=0,y=58;
-  for(const k of ['ok','one','backup','manual','vpn','wifi']){ if(!kindsUsed.has(k)) continue;
+  for(const k of ['ok','one','backup','manual','mac','vpn','wifi']){ if(!kindsUsed.has(k)) continue;
     s+=`<path class="lk ${k}" d="M${x} ${y-3}h36"/><text class="hl" x="${x+42}" y="${y}">${esc(KINDS[k])}</text>`;
     x+=42+tw(KINDS[k],'9px '+FF)+22; }
   x=0;y=80;
@@ -595,9 +600,9 @@ function renderNow(){
   $('#zonesL').innerHTML=V.zones.map(z=>zoneSVG(z,sel&&sel.t==='zone'&&sel.id===z.id)).join('');
   computeTrunks();
   $('#linksL').innerHTML=M.edges.map(e=>edgeSVG(e,sel&&sel.t==='link'&&sel.id===e.id)).join('');
-  $('#nodesL').innerHTML=Object.values(M.nodes).map(n=>{const b=box(n.id);return b?nodeSVG(n,b,(sel&&sel.t==='node'&&sel.id===n.id)||(linkMode&&linkMode.a===n.id)):''}).join('');
+  $('#nodesL').innerHTML=Object.values(M.nodes).map(n=>{const b=box(n.id);return b?nodeSVG(n,b,(sel&&sel.t==='node'&&sel.id===n.id)||multi.has(n.id)||(linkMode&&linkMode.a===n.id)):''}).join('');
   $('#hdrL').innerHTML=headerSVG();
-  $('#handlesL').innerHTML=edit?handlesSVG():'';
+  $('#handlesL').innerHTML=(edit?handlesSVG():'')+(drag&&drag.type==='rect'&&drag.r?`<rect class="selbox" x="${drag.r.x}" y="${drag.r.y}" width="${drag.r.w}" height="${drag.r.h}" stroke-width="${1.2/vp.k}"/>`:'');
   applyVP();
 }
 function applyVP(){vpG.setAttribute('transform',`translate(${vp.x},${vp.y}) scale(${vp.k})`);if(edit&&(sel||bgAdjust)&&Math.abs((applyVP.k||0)-vp.k)>1e-6){applyVP.k=vp.k;$('#handlesL').innerHTML=handlesSVG()}}
@@ -670,7 +675,18 @@ svg.addEventListener('pointerdown',ev=>{
   if(k==='node'){const ahora=Date.now();
     if(ultimoClic.id===id&&ahora-ultimoClic.t<400){ultimoClic={};abrirEquipo(id);return}
     ultimoClic={id,t:ahora};}
-  if(k==='node'){select('node',id);if(edit){
+  if(k==='node'&&edit&&(ev.ctrlKey||ev.metaKey)){   // Ctrl+clic: agrega o quita de la selección
+    if(sel&&sel.t==='node'&&!multi.size) multi.add(sel.id);
+    multi.has(id)?multi.delete(id):multi.add(id);
+    setMulti();return;
+  }
+  if(k==='node'&&edit&&multi.has(id)&&multi.size>1){   // arrastrar uno de los seleccionados mueve todos
+    const ids=new Set(multi);
+    if(ev.shiftKey){const T=buildTree(Object.keys(M.nodes).filter(visible),pickRoot(Object.keys(M.nodes).filter(visible)));
+      const add=u=>{for(const c of T.kids[u]||[]){ids.add(c);add(c)}};for(const m of multi)add(m);}
+    drag={type:'move',ids:[...ids],...start};prepMove(drag);
+  }
+  else if(k==='node'){multi.clear();select('node',id);if(edit){
       const ids=new Set([id]);
       if(ev.shiftKey){const T=buildTree(Object.keys(M.nodes).filter(visible),pickRoot(Object.keys(M.nodes).filter(visible)));
         const add=u=>{for(const c of T.kids[u]||[]){ids.add(c);add(c)}};add(id);}
@@ -683,13 +699,26 @@ svg.addEventListener('pointerdown',ev=>{
       const ids=Object.keys(M.nodes).filter(n=>{const b=box(n);return b&&b.x+b.w/2>z.x&&b.x+b.w/2<z.x+z.w&&b.y+b.h/2>z.y&&b.y+b.h/2<z.y+z.h});
       drag={type:'move',ids,zone:z,zo:{x:z.x,y:z.y},...start};prepMove(drag);}}
   else if(k==='zr'&&edit){const z=V.zones.find(z=>z.id===id);drag={type:'zr',z,o:{w:z.w,h:z.h},...start}}
+  else if(k==='zone'&&edit){startRect(ev,start,id);return}
   else if(k==='zone'){select('zone',id);startPan(ev,start);return}
   else if(k==='bg'&&edit&&bgAdjust){drag={type:'bg',o:{x:V.bg.x,y:V.bg.y},...start}}
   else if(k==='bgr'&&edit&&bgAdjust){drag={type:'bgr',o:{w:V.bg.w,h:V.bg.h},...start}}
   else if(k==='hdr'&&edit){drag={type:'hdr',o:{...V.header},...start}}
-  else {if(sel){select(null)}startPan(ev,start);return}
+  else if(edit&&(!k||k==='bg')){startRect(ev,start,null);return}
+  else {if(sel||multi.size){multi.clear();select(null)}startPan(ev,start);return}
   if(drag) svg.setPointerCapture(ev.pointerId);
 });
+// recuadro de selección (editando, arrastrando sobre el fondo o dentro de una zona). Ctrl: suma a lo elegido
+function startRect(ev,start,zona){
+  const suma=ev.ctrlKey||ev.metaKey||ev.shiftKey;
+  if(!suma){multi.clear();if(sel){sel=null;renderPanel()}}
+  drag={type:'rect',base:new Set(multi),zona,r:null,...start};svg.setPointerCapture(ev.pointerId);render();
+}
+function setMulti(){   // 1 solo elegido = selección normal (panel del equipo)
+  for(const id of [...multi]) if(!visible(id)) multi.delete(id);
+  if(multi.size===1){const id=[...multi][0];multi.clear();select('node',id);return}
+  sel=null;renderPanel();render();
+}
 function startPan(ev,start){drag={type:'pan',o:{x:vp.x,y:vp.y},...start};svg.classList.add('panning');svg.setPointerCapture(ev.pointerId)}
 function prepMove(d){
   d.o={};for(const id of d.ids)d.o[id]={...V.pos[id]};
@@ -707,10 +736,16 @@ svg.addEventListener('pointermove',ev=>{
   if(!drag) return;
   const dxs=ev.clientX-drag.sx,dys=ev.clientY-drag.sy;
   if(!drag.moved&&Math.hypot(dxs,dys)<3) return;
-  if(!drag.moved){drag.moved=true;if(drag.type!=='pan'){drag.snap=snapshot()}}
+  if(!drag.moved){drag.moved=true;if(drag.type!=='pan'&&drag.type!=='rect'){drag.snap=snapshot()}}
   const dx=dxs/vp.k,dy=dys/vp.k;
   switch(drag.type){
     case 'pan':vp.x=drag.o.x+dxs;vp.y=drag.o.y+dys;applyVP();return;
+    case 'rect':{const w=toWorld(ev),a=drag.w;
+      const r=drag.r={x:Math.min(a.x,w.x),y:Math.min(a.y,w.y),w:Math.abs(w.x-a.x),h:Math.abs(w.y-a.y)};
+      multi=new Set(drag.base);
+      for(const id of Object.keys(M.nodes)){const b=box(id);
+        if(b&&b.x<r.x+r.w&&b.x+b.w>r.x&&b.y<r.y+r.h&&b.y+b.h>r.y) multi.add(id)}   // toca el recuadro
+      break;}
     case 'move':{
       const lead=drag.ids[0]?drag.o[drag.ids[0]]:null;
       let ddx=dx,ddy=dy;
@@ -733,6 +768,11 @@ svg.addEventListener('pointermove',ev=>{
 function endDrag(){
   if(!drag) return;
   svg.classList.remove('panning');
+  if(drag.type==='rect'){const d=drag;drag=null;
+    if(d.moved) setMulti();
+    else if(d.zona){multi.clear();select('zone',d.zona)}   // clic simple dentro de una zona: la selecciona
+    else render();
+    return;}
   if(drag.moved&&drag.type!=='pan'){pushUndo(drag.snap);markDirty();if(sel)renderPanel()}
   drag=null;
 }
@@ -787,7 +827,11 @@ document.addEventListener('keydown',ev=>{
   const inField=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'&&!inField&&edit){ev.preventDefault();ev.shiftKey?doRedo():doUndo()}
   else if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='y'&&!inField&&edit){ev.preventDefault();doRedo()}
-  else if(ev.key==='Escape'){if(linkMode)exitLinkMode();else if(bgAdjust){bgAdjust=false;renderPanel();render()}else select(null)}
+  else if(ev.key==='Escape'){if(linkMode)exitLinkMode();else if(bgAdjust){bgAdjust=false;renderPanel();render()}else{multi.clear();select(null)}}
+  else if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='a'&&!inField&&edit){ev.preventDefault();multi=new Set(Object.keys(M.nodes).filter(visible));setMulti()}
+  else if(/^Arrow/.test(ev.key)&&!inField&&edit&&(multi.size||(sel&&sel.t==='node'))){   // flechas: mover lo elegido
+    ev.preventDefault();const p=(ev.shiftKey?5:1)*GRID;const dx={ArrowLeft:-p,ArrowRight:p}[ev.key]||0,dy={ArrowUp:-p,ArrowDown:p}[ev.key]||0;
+    moverIds(multi.size?[...multi]:[sel.id],dx,dy);}
   else if((ev.key==='Delete'||ev.key==='Backspace')&&!inField&&edit&&sel){deleteSel()}
 });
 
@@ -796,7 +840,14 @@ function renderPanel(){
   const P=$('#panel');if(!L){P.innerHTML='';return}
   const dis=edit?'':'disabled';
   let h='';
-  if(sel&&sel.t==='node'&&M.nodes[sel.id]){
+  if(multi.size>1){
+    const ns=[...multi].filter(id=>M.nodes[id]);
+    h+=`<h3>${ns.length} equipos seleccionados</h3><div class="sub">${esc(ns.slice(0,6).map(id=>M.nodes[id].label).join(', '))}${ns.length>6?'…':''}</div>`;
+    h+=`<div class="row"><button class="btn" data-a="mfila">Alinear en fila</button><button class="btn" data-a="mcol">Alinear en columna</button></div>`;
+    h+=`<div class="row"><button class="btn" data-a="mrepH">Repartir a lo ancho</button><button class="btn" data-a="mrepV">Repartir a lo alto</button></div>`;
+    h+=`<div class="row"><button class="btn" data-a="mhide">Ocultar en esta vista</button><button class="btn" data-a="mclear">Quitar selección</button></div>`;
+    h+=`<div class="hint"><ul><li>Arrastrá cualquiera de ellos para <b>mover todos juntos</b> (con sus líneas). Con <b>Shift</b> también lo que cuelga de ellos.</li><li>Flechas del teclado: mover de a poco (con Shift, más rápido).</li><li><b>Ctrl+clic</b> en un equipo lo agrega o lo quita. Arrastrá sobre el fondo con <b>Ctrl</b> para sumar otro recuadro.</li><li>Esc: quitar la selección.</li></ul></div>`;
+  }else if(sel&&sel.t==='node'&&M.nodes[sel.id]){
     const n=M.nodes[sel.id];
     h+=`<h3>${esc(n.label)}</h3><div class="sub">${esc(TYPES[n.ty])} · ${esc(VENDORS[n.v].n)}${n.manual?' · manual':''}</div>`;
     if(!n.manual) h+=`<div class="row" style="margin-top:0"><button class="btn on" data-a="equipo" style="flex:1">Editar equipo…</button></div>
@@ -810,6 +861,8 @@ function renderPanel(){
     if(edit) h+=`<div class="row"><button class="btn" data-a="hide">Ocultar en esta vista</button><button class="btn" data-a="root">Usar como raíz</button>${n.manual?'<button class="btn danger" data-a="del">Eliminar</button>':''}${L.ov.nodes[n.id]?'<button class="btn" data-a="reset">Quitar cambios</button>':''}</div>`;
     const nb=M.edges.filter(e=>e.a===n.id||e.b===n.id);
     if(nb.length) h+=`<div class="hint"><b>Conexiones (${nb.length})</b><ul>${nb.map(e=>{const o=e.a===n.id?e.b:e.a;const ps=e.ports.map(p=>e.a===n.id?`${p[0]||'?'} → ${p[1]||'?'}`:`${p[1]||'?'} → ${p[0]||'?'}`).join(', ');return `<li>${esc(M.nodes[o].label)} <span style="color:var(--muted)">${esc(ps)}</span></li>`}).join('')}</ul></div>`;
+    if(nb.some(e=>e.kind==='mac')) h+=`<div class="hint">La línea punteada azul se dedujo de las <b>tablas MAC</b>: es el puerto del switch donde se ve la MAC de este equipo con menos MAC aprendidas. Si está mal, bloqueá ese puerto o dibujá un enlace manual desde Hosts.</div>`;
+    if(!n.manual) h+=`<div class="row"><a class="btn" style="flex:1;text-align:center;text-decoration:none" href="macs.php?mapa=${encodeURIComponent(MAP)}&q=${encodeURIComponent(n.ip||n.label)}" target="_blank" rel="noopener">Ver en Tablas MAC</a></div>`;
   }else if(sel&&sel.t==='link'&&M.edges.find(e=>e.id===sel.id)){
     const e=M.edges.find(e=>e.id===sel.id);
     h+=`<h3>Enlace</h3><div class="sub">${esc(M.nodes[e.a].label)} \u2194 ${esc(M.nodes[e.b].label)}</div>`;
@@ -842,10 +895,11 @@ function renderPanel(){
       <li><b>Clic en un equipo</b>: abre su ventana (la misma del visor, con <b>Config</b> para editarlo).</li>
       <li><b>Editar</b> habilita mover equipos, zonas y líneas (ahí, doble clic abre la ventana del equipo). Los cambios se guardan solos.</li>
       <li>Arrastrá un equipo; con <b>Shift</b> arrastrás también todo lo que cuelga de él.</li>
+      <li><b>Varios equipos a la vez</b> (editando): arrastrá sobre el fondo para dibujar un recuadro, o <b>Ctrl+clic</b> en cada equipo (<b>Ctrl+A</b>: todos). Después arrastrá cualquiera y se mueven juntos; también se pueden alinear o repartir.</li>
       <li><b>+ Zona</b> crea un rectángulo (rack, sala, piso). Lo que quede adentro se mueve con la zona.</li>
       <li><b>Fondo…</b> carga un plano del edificio (imagen o PDF) para ubicar los equipos encima.</li>
       <li>Cada <b>vista</b> tiene sus propias posiciones: "Lógico" para el árbol, "Plano físico" para ubicar por sala. Podés crear más (ej. un piso por vista).</li>
-      <li>Rueda del mouse: zoom. Arrastrar el fondo: desplazar.</li></ul></div>`;
+      <li>Rueda del mouse: zoom. Arrastrar el fondo: desplazar (editando, el fondo dibuja el recuadro de selección: desplazá con el botón derecho o la rueda apretada).</li></ul></div>`;
     h+=`<div class="hint">Se guarda en el servidor para todos los usuarios.${raw&&raw._fecha?` Datos publicados: ${esc(raw._fecha)}.`:''}</div>`;
   }
   P.innerHTML=h;
@@ -882,6 +936,12 @@ $('#panel').addEventListener('click',e=>{
   const a=b.dataset.a;if(!a)return;
   switch(a){
     case 'equipo':abrirEquipo(sel.id);return;
+    case 'mfila':acomodar('fila');return;
+    case 'mcol':acomodar('columna');return;
+    case 'mrepH':acomodar('repH');return;
+    case 'mrepV':acomodar('repV');return;
+    case 'mhide':pushUndo();for(const id of multi)if(!V.hidden.includes(id))V.hidden.push(id);multi.clear();break;
+    case 'mclear':multi.clear();break;
     case 'hide':pushUndo();V.hidden.push(sel.id);sel=null;break;
     case 'root':if(!confirm('¿Usar este equipo como raíz y reordenar la vista actual? Se pierden las posiciones manuales de esta vista.'))return;pushUndo();L.root=sel.id;autoLayout(V);setTimeout(fit,30);break;
     case 'del':pushUndo();delete L.manual.nodes[sel.id];L.manual.links=L.manual.links.filter(l=>l.a!==sel.id&&l.b!==sel.id);for(const v of L.views)delete v.pos[sel.id];sel=null;buildModel();break;
@@ -897,6 +957,27 @@ $('#panel').addEventListener('click',e=>{
   }
   renderPanel();render();markDirty();
 });
+function moverIds(ids,dx,dy){
+  const d={ids};prepMove(d);pushUndo();
+  for(const id of ids)V.pos[id]={x:d.o[id].x+dx,y:d.o[id].y+dy};
+  for(const [eid,g] of Object.entries(d.eo)){if(g.mx!=null)g.mx+=dx;if(g.my!=null)g.my+=dy;if(g.wps)g.wps=g.wps.map(w=>({x:w.x+dx,y:w.y+dy}));V.edges[eid]=g}
+  render();markDirty();
+}
+// alinear o repartir los equipos elegidos
+function acomodar(modo){
+  const ids=[...multi].filter(visible);if(ids.length<2)return;
+  const bs=ids.map(id=>({id,b:box(id)}));pushUndo();
+  const mover=(id,x,y)=>{const p=V.pos[id];moverSinUndo(id,x-p.x,y-p.y)};
+  if(modo==='fila'){const y=Math.min(...bs.map(o=>o.b.y));for(const o of bs)mover(o.id,o.b.x,y)}
+  else if(modo==='columna'){const x=Math.min(...bs.map(o=>o.b.x));for(const o of bs)mover(o.id,x,o.b.y)}
+  else if(modo==='repH'||modo==='repV'){
+    const h=modo==='repH',k=h?'x':'y',t=h?'w':'h';bs.sort((a,b)=>a.b[k]-b.b[k]);
+    const total=bs.reduce((s,o)=>s+o.b[t],0),ini=bs[0].b[k],fin=bs[bs.length-1].b[k]+bs[bs.length-1].b[t];
+    const gap=Math.max(GRID*2,(fin-ini-total)/(bs.length-1));let pos=ini;
+    for(const o of bs){mover(o.id,h?snap(pos):o.b.x,h?o.b.y:snap(pos));pos+=o.b[t]+gap}}
+  render();markDirty();
+}
+function moverSinUndo(id,dx,dy){if(!dx&&!dy)return;const p=V.pos[id];V.pos[id]={x:p.x+dx,y:p.y+dy}}
 function deleteSel(){
   if(!sel) return;
   if(sel.t==='zone'){pushUndo();V.zones=V.zones.filter(z=>z.id!==sel.id)}
@@ -912,10 +993,10 @@ function renderTabs(){
   $('#tabs').innerHTML=L.views.map(v=>`<button data-v="${esc(v.id)}" class="${v===V?'on':''}">${esc(v.name)}</button>`).join('');
 }
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const v=L.views.find(v=>v.id===b.dataset.v);if(!v||v===V)return;
-  V=v;L.cur=v.id;sel=null;bgAdjust=false;renderTabs();renderPanel();renderNow();fit();save()});
+  V=v;L.cur=v.id;sel=null;multi.clear();bgAdjust=false;renderTabs();renderPanel();renderNow();fit();save()});
 $('#bAddView').onclick=()=>{const n=prompt('Nombre de la nueva vista (ej. "Planta alta")');if(!n)return;pushUndo();
   const v=mkView(uid('v'),n);v.pos=JSON.parse(JSON.stringify(V.pos));v.header={...V.header};v.laid=true;L.views.push(v);V=v;L.cur=v.id;renderTabs();renderPanel();render();markDirty()};
-$('#bEdit').onclick=()=>{edit=!edit;document.body.classList.toggle('editing',edit);$('#bEdit').classList.toggle('on',edit);if(!edit){exitLinkMode();bgAdjust=false}renderPanel();render()};
+$('#bEdit').onclick=()=>{edit=!edit;document.body.classList.toggle('editing',edit);$('#bEdit').classList.toggle('on',edit);if(!edit){exitLinkMode();bgAdjust=false;multi.clear()}renderPanel();render()};
 $('#bZone').onclick=()=>{
   pushUndo();const r=svg.getBoundingClientRect();const c=toWorldXY(r.width/2,r.height/2);
   const z={id:uid('z'),name:'Nueva zona',color:ZCOLORS[V.zones.length%ZCOLORS.length],x:snap(c.x-200),y:snap(c.y-120),w:400,h:240};
