@@ -195,8 +195,12 @@ PY
         systemctl enable -q --now apache2
         systemctl restart apache2
         systemctl enable -q --now seccart-web.path seccart-web-auto.timer seccart-oui.timer
-        systemctl start seccart-oui.service || aviso "No se pudo bajar la lista de fabricantes por MAC (se reintenta cada mes; se usa la del sistema)."
-        systemctl start seccart-web.service || aviso "El primer arranque del servicio falló: journalctl -u seccart-web"
+        # --no-block: los dos son de una sola pasada y "start" espera a que terminen. seccart-web procesa la
+        # cola (puede estar actualizando un mapa, hasta 2 h) y seccart-oui baja la lista de fabricantes.
+        # Quedan corriendo en segundo plano; el instalador no los espera.
+        systemctl start --no-block seccart-oui.service || aviso "No se pudo iniciar la actualización de fabricantes por MAC (se reintenta cada mes)."
+        systemctl start --no-block seccart-web.service || aviso "No se pudo iniciar el servicio de mapas: journalctl -u seccart-web"
+        systemctl is-active -q apache2 || aviso "Apache no quedó corriendo: journalctl -u apache2"
     else
         aviso "Sin systemd: servicios no activados (instalación de prueba)."
     fi
