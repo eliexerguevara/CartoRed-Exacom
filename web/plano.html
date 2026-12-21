@@ -164,12 +164,13 @@ const VENDORS={
   tplink:{n:'TP-Link',f:'#d8efee',s:'#2a8682',re:/tp-?link|omada/i},
   huawei:{n:'Huawei / ZTE',f:'#fde8e8',s:'#9b1c1c',re:/huawei|\bzte\b|fiberhome/i},
   hikvision:{n:'Hikvision',f:'#e5e7eb',s:'#4b5563',re:/hikvision|ezviz/i},
+  telefono:{n:'Teléfonos IP',f:'#dcfce7',s:'#15803d',re:null},
   servidor:{n:'Servidores',f:'#efe7fb',s:'#7e22ce',re:/supermicro|vmware|dell|intel/i},
   submapa:{n:'Submapa (sucursal)',f:'#d5f2f7',s:'#0e7490',re:null},
   vpn:{n:'VPN / sedes',f:'#fdf3c8',s:'#b8962a',re:/\bvpn\b|eoip|l2tp|sedes/i},
   otro:{n:'Otro',f:'#eeeeee',s:'#808080',re:null},
 };
-const TYPES={router:'Router',switch:'Switch',acceso:'Switch de acceso',olt:'OLT',ap:'Antena / access point',servidor:'Servidor',nube:'Nube / VPN',submapa:'Submapa (sucursal)',otro:'Otro'};
+const TYPES={router:'Router',switch:'Switch',acceso:'Switch de acceso',olt:'OLT',ap:'Antena / access point',servidor:'Servidor',telefono:'Teléfono IP (anexo)',nube:'Nube / VPN',submapa:'Submapa (sucursal)',otro:'Otro'};
 const KINDS={ok:'Confirmado desde los dos equipos',one:'Visto desde un solo lado',backup:'Respaldo RSTP',manual:'Enlace manual',mac:'Deducido por tabla MAC',vpn:'Túnel VPN',wifi:'Inalámbrico (mesh / radio)'};
 const ZCOLORS=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2','#64748b'];
 const DIAG_CSS=`
@@ -242,6 +243,7 @@ function parseTopo(j){
     const est=String(m.estado||'').toLowerCase();
     n.noSnmp=/sin snmp|sin respuesta|sin arp|lldp sin/.test(est)||/^Sin (SNMP|respuesta|IP)/i.test(d.platform||'');
     if(est.startsWith('auto')) n.discovered=true;
+    if(m.telefono) n.telefono=true;
     if(m.sin_escaneo) n.noSnmp=true;
     const t=m.tipo||'';
     n.type=t==='router'?'router':t==='switch'?'switch':t==='olt'?'olt':t==='acceso'?'acceso':undefined;
@@ -296,6 +298,7 @@ function typeOf(n){
   const t=[n.vendorName,n.model,n.label].filter(Boolean).join(' ');
   if(/ubiquiti|\bubnt\b|mimosa|airos|airmax|airfiber|litebeam|nanobeam|powerbeam|nanostation|\bLTU\b|\buap|\bu6/i.test(t)&&!/edge\s?switch|edge\s?router|\bUSW\b|unifi\s?switch/i.test(t)) return 'ap';
   if(/supermicro|proliant|vmware|esxi/i.test(t)&&!/switch/i.test(t)) return 'servidor';
+  if(n.type!=='router'&&n.type!=='switch'&&(n.telefono||(/yealink|grandstream|fanvil|\bsnom\b|polycom|\bvvx\b|soundpoint|avaya|htek|\bSIP-?T\d{2}|\bT\d{2}[A-Z]{0,2}(_E\d)?\b|\bGXP\d|\bGRP\d|\bGXV\d|\bDP7\d{2}|\bCP-\d{4}|ip\s?phone|tel[eé]fono|\banexo\b|\bKX-(NT|HDV|UT|TGP)/i.test(t)&&!/switch|router|routeros|\bolt\b/i.test(n.model||'')))) return 'telefono';
   if(n.type&&TYPES[n.type]) return n.type;
   if(/\bvpn\b|sedes|eoip|l2tp|internet|nube/i.test(t)) return 'nube';
   if(/DH-HS|TABLERO|^Sin (SNMP|respuesta|IP)/i.test(t)) return 'acceso';
@@ -310,7 +313,7 @@ function buildModel(){
   for(const [id,n] of Object.entries(raw?raw.nodes:{})) nodes[id]={...n,id};
   for(const [id,n] of Object.entries(L.manual.nodes)) nodes[id]={...n,id,manual:true};
   for(const [id,o] of Object.entries(L.ov.nodes)) if(nodes[id]) Object.assign(nodes[id],o);
-  for(const n of Object.values(nodes)){ n.label=n.label||n.id; n.v=vendorOf(n); n.ty=typeOf(n); n.d=dims(n); }
+  for(const n of Object.values(nodes)){ n.label=n.label||n.id; n.v=vendorOf(n); n.ty=typeOf(n); if(n.ty==='telefono'&&n.v==='otro') n.v='telefono'; n.d=dims(n); }
   const all=[...(raw?raw.links:[]),...L.manual.links.map(l=>({...l,manual:true}))];
   const groups=new Map();
   for(const l of all){
@@ -509,6 +512,7 @@ const ICONS={
   acceso:c=>`<rect x="0.5" y="4" width="15" height="8" rx="1.5" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M3 7h1.6M6 7h1.6M9 7h1.6" stroke="${c}" stroke-width="1.6"/><circle cx="13" cy="7.5" r="1" fill="${c}"/>`,
   olt:c=>`<rect x="1" y="1.5" width="14" height="5" rx="1" fill="none" stroke="${c}" stroke-width="1.4"/><path d="M8 6.5v3M8 9.5L3 14M8 9.5V14M8 9.5l5 4.5" stroke="${c}" stroke-width="1.3" fill="none"/>`,
   servidor:c=>`<rect x="2" y="1.5" width="12" height="3.6" rx="1" fill="none" stroke="${c}" stroke-width="1.3"/><rect x="2" y="6.2" width="12" height="3.6" rx="1" fill="none" stroke="${c}" stroke-width="1.3"/><rect x="2" y="10.9" width="12" height="3.6" rx="1" fill="none" stroke="${c}" stroke-width="1.3"/>`,
+  telefono:c=>`<path d="M2 5.5C2 3.6 4.7 2.5 8 2.5s6 1.1 6 3v.9c0 .5-.4.8-.9.7l-2-.3c-.4-.1-.7-.4-.7-.8v-.9a7 7 0 0 0-4.8 0V6c0 .4-.3.7-.7.8l-2 .3C2.4 7.2 2 6.9 2 6.4z" fill="none" stroke="${c}" stroke-width="1.3" stroke-linejoin="round"/><path d="M3.6 8.2h8.8l1.4 6.3H2.2z" fill="none" stroke="${c}" stroke-width="1.3" stroke-linejoin="round"/><circle cx="6" cy="10.4" r=".7" fill="${c}"/><circle cx="8" cy="10.4" r=".7" fill="${c}"/><circle cx="10" cy="10.4" r=".7" fill="${c}"/><circle cx="6" cy="12.6" r=".7" fill="${c}"/><circle cx="8" cy="12.6" r=".7" fill="${c}"/><circle cx="10" cy="12.6" r=".7" fill="${c}"/>`,
   otro:c=>`<rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="${c}" stroke-width="1.5"/>`,
 };
 function nodeSVG(n,b,isSel){

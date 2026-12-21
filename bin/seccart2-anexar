@@ -443,6 +443,18 @@ def tipo_conexion(la, lb):
     return "eth"
 
 
+def lldp_telefono(valor):
+    """lldpRemSysCapEnabled (BITS): bit 5 = telephone, es decir 0x04 en el primer octeto.
+    net-snmp lo muestra como hexa ("24 00") o, si el octeto es imprimible, como texto ("$")."""
+    v = (valor or "").strip()
+    if re.search(r"telephone", v, re.I):
+        return True
+    m = re.match(r"(?:0x)?([0-9A-Fa-f]{2})(?:[ :]|$)", v)
+    if m:
+        return bool(int(m.group(1), 16) & 0x04)
+    return 0 < len(v) <= 2 and bool(ord(v[0]) & 0x04)
+
+
 def separar_indirectos(mapa, nucleo, costo=None):
     """Devuelve {(a, b): motivo} con los pares (ordenados) que NO son cable directo. No modifica el mapa.
     nucleo: nodos con tabla de vecinos propia (routers/switches recorridos).
@@ -665,6 +677,7 @@ def main():
                    ".1.3.6.1.2.1.17.7.1.4.5.1.1", ".1.3.6.1.4.1.14988.1.1.11.1.1.2", ".1.3.6.1.4.1.14988.1.1.11.1.1.3",
                    ".1.3.6.1.4.1.14988.1.1.11.1.1.6", ".1.0.8802.1.1.2.1.3.7.1.4", ".1.0.8802.1.1.2.1.4.1.1.5",
                    ".1.0.8802.1.1.2.1.4.1.1.7", ".1.0.8802.1.1.2.1.4.1.1.9", ".1.0.8802.1.1.2.1.4.1.1.10",
+                   ".1.0.8802.1.1.2.1.4.1.1.12",
                    ".1.0.8802.1.1.2.1.4.2.1.3", ".1.3.6.1.4.1.9.9.23.1.2.1.1.6", ".1.3.6.1.2.1.2.2.1.2",
                    ".1.3.6.1.2.1.31.1.1.1.18", ".1.3.6.1.2.1.2.2.1.8", ".1.3.6.1.2.1.2.2.1.6",
                    ".1.3.6.1.2.1.17.2", ".1.3.6.1.2.1.17.1.1"]
@@ -777,6 +790,7 @@ def main():
         rport = walk(host, c, ".1.0.8802.1.1.2.1.4.1.1.7")
         rname = walk(host, c, ".1.0.8802.1.1.2.1.4.1.1.9")
         rdesc = walk(host, c, ".1.0.8802.1.1.2.1.4.1.1.10")
+        rcaps = walk(host, c, ".1.0.8802.1.1.2.1.4.1.1.12")   # lldpRemSysCapEnabled (bit 5 = telefono)
         manip = {}
         for k in walk(host, c, ".1.0.8802.1.1.2.1.4.2.1.3"):
             p = k.split(".")   # timeMark.localPort.index.subtipo.largo.direccion
@@ -786,7 +800,8 @@ def main():
             loc = idx.split(".")[1]
             vecinos.append({"equipo": nombre_host, "puerto": locdesc.get(loc) or ifname.get(loc) or f"port{loc}",
                             "remoto": rport.get(idx, ""), "sysname": rname.get(idx, ""),
-                            "sysdesc": rdesc.get(idx, ""), "chassis": mac_int(ch), "ip": manip.get(idx, "")})
+                            "sysdesc": rdesc.get(idx, ""), "chassis": mac_int(ch), "ip": manip.get(idx, ""),
+                            "telefono": lldp_telefono(rcaps.get(idx, ""))})
         # CDP (Cisco y equipos compatibles): da IP, no MAC
         cdp_id = walk(host, c, ".1.3.6.1.4.1.9.9.23.1.2.1.1.6")
         if cdp_id:
@@ -1070,6 +1085,7 @@ def main():
         g["sysdesc"] = g["sysdesc"] or v["sysdesc"]
         g["sysname"] = g["sysname"] if not es_generico(g["sysname"]) else (v["sysname"] or g["sysname"])
         g["enlaces"].append((v["equipo"], v["puerto"], v["remoto"] or "uplink"))
+        g["telefono"] = g.get("telefono") or bool(v.get("telefono"))
 
     # red de seguridad: dos grupos con el mismo nombre (no generico) y descripciones compatibles son el mismo
     # equipo aunque hayan quedado con otra IP o MAC (p. ej. uno visto solo por MAC): se juntan en uno
@@ -1139,6 +1155,8 @@ def main():
             meta["ip_duplicada"] = f"{g['ip']} también la tiene {g['conflicto']}"
         if g["otras_ips"]:
             meta["otras_ips"] = ", ".join(g["otras_ips"])
+        if g.get("telefono"):
+            meta["telefono"] = True           # anuncia la capacidad "telefono" por LLDP
         mapa[nombre] = {"node_details": {"ip": g["ip"], "platform": platform, "model": platform, "metadata": meta},
                         "peers": {}}
         # preferir puertos fisicos; las interfaces vlan/bridge solo si no hay otra

@@ -25,7 +25,7 @@ foreach (glob(BASE_W . '/cola/*.json') ?: [] as $f) { $s = json_decode((string)@
 function resumen_mapa($id, $fecha) {
     $k = "res_$id"; if (($_SESSION[$k]['fecha'] ?? 0) === $fecha) return $_SESSION[$k];
     $d = json_decode((string)@file_get_contents(__DIR__ . "/data/$id.json"), true) ?: [];
-    $r = ['fecha' => $fecha, 'equipos' => count($d), 'enlaces' => 0, 'router' => 0, 'switch' => 0, 'antena' => 0, 'servidor' => 0, 'otro' => 0];
+    $r = ['fecha' => $fecha, 'equipos' => count($d), 'enlaces' => 0, 'router' => 0, 'switch' => 0, 'antena' => 0, 'servidor' => 0, 'telefono' => 0, 'otro' => 0];
     $pares = [];
     foreach ($d as $n => $v) {
         $nd = $v['node_details'] ?? []; $md = $nd['metadata'] ?? [];
@@ -34,6 +34,8 @@ function resumen_mapa($id, $fecha) {
         if (preg_match('/ubiquiti|\bubnt\b|mimosa|airos|airmax|litebeam|nanobeam|powerbeam|nanostation/i', $txt) && !preg_match('/edge\s?switch|edge\s?router|unifi\s?switch/i', $txt)) $r['antena']++;
         elseif ($t === 'router' || $t === 'switch') $r[$t]++;
         elseif (preg_match('/supermicro|super\s?micro|\bHPE?\b|hewlett|proliant/i', $txt) && !preg_match('/switch|officeconnect|procurve|aruba/i', $txt)) $r['servidor']++;
+        elseif (!empty($md['telefono']) || (preg_match('/yealink|grandstream|fanvil|\bsnom\b|polycom|\bvvx\b|soundpoint|avaya|htek|\bSIP-?T\d{2}|\bT\d{2}[A-Z]{0,2}(_E\d)?\b|\bGXP\d|\bGRP\d|\bGXV\d|\bDP7\d{2}|\bCP-\d{4}|ip\s?phone|tel[eé]fono|\banexo\b|\bKX-(NT|HDV|UT|TGP)/iu', $txt)
+                && !preg_match('/switch|router|RouterOS|\bOLT\b/i', $nd['platform'] ?? ''))) $r['telefono']++;
         else $r['otro']++;
         foreach ($v['peers'] ?? [] as $p => $pd) {
             if (!empty($pd['indirecto']) || !isset($d[$p])) continue;
@@ -80,8 +82,8 @@ function hace($f) {
          : (date('Y-m-d', $t) === date('Y-m-d', strtotime('-1 day')) ? 'ayer ' . date('H:i', $t) : date('d/m/Y H:i', $t));
 }
 function duracion($a, $b) { $s = strtotime($b) - strtotime($a); return $s > 0 ? ($s < 90 ? "$s s" : round($s / 60) . ' min') : ''; }
-$COLOR = ['router' => 'var(--router)', 'switch' => 'var(--switch)', 'antena' => 'var(--antena)', 'servidor' => 'var(--servidor)', 'otro' => 'var(--acceso)'];
-$NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas', 'servidor' => 'servidores', 'otro' => 'otros equipos'];
+$COLOR = ['router' => 'var(--router)', 'switch' => 'var(--switch)', 'antena' => 'var(--antena)', 'servidor' => 'var(--servidor)', 'telefono' => 'var(--telefono)', 'otro' => 'var(--acceso)'];
+$NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas', 'servidor' => 'servidores', 'telefono' => 'teléfonos IP', 'otro' => 'otros equipos'];
 ?><!DOCTYPE html>
 <html lang="es">
 <head>

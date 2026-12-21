@@ -3,7 +3,7 @@
   --fondo: #0f1115; --barra: #12151b; --panel: #171a21; --panel2: #12151b; --borde: #262b36; --borde2: #2f3542;
   --txt: #e6e8ec; --sub: #9aa3b2; --sub2: #c7ccd6; --link: #60a5fa; --acento: #2563eb; --acento-bg: #13203d; --acento-borde: #3b82f6;
   --ok: #22c55e; --ok-txt: #4ade80; --err: #f87171; --err-txt: #fca5a5; --warn: #f59e0b; --warn-txt: #fbbf24;
-  --router: #2563eb; --switch: #0d9488; --acceso: #475569; --antena: #c2410c; --servidor: #7e22ce;
+  --router: #2563eb; --switch: #0d9488; --acceso: #475569; --antena: #c2410c; --servidor: #7e22ce; --telefono: #15803d;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--fondo); color: var(--txt); font: 14px/1.5 'IBM Plex Sans', system-ui, -apple-system, "Segoe UI", sans-serif; }

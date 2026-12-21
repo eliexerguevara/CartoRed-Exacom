@@ -1876,6 +1876,7 @@ window.DebugLog = DebugLog;
   <div><span class="c" style="background:#475569"></span>Switch de acceso</div>
   <div><span class="c" style="background:#c2410c"></span>Antena (Ubiquiti / Mimosa)</div>
   <div><span class="c" style="background:#7e22ce"></span>Servidor (SUPERMICRO / HP / VMware)</div>
+  <div><span class="c" style="background:#15803d"></span>Teléfono IP (anexo)</div>
   <div><span class="c" style="background:#be185d"></span>OLT (enlaces manuales)</div>
   <b>Estado</b>
   <div><span class="c" style="border:2px solid #22c55e"></span>Responde SNMP</div>
@@ -1932,11 +1933,15 @@ const ICONOS = (() => {
         submapa: svg(`<rect x="16" y="10" width="38" height="30" rx="3" opacity=".55"/><rect x="10" y="20" width="38" height="32" rx="3"/>` +
             `<circle cx="20" cy="30" r="3" fill="#fff" stroke="none"/><circle cx="38" cy="30" r="3" fill="#fff" stroke="none"/>` +
             `<circle cx="29" cy="43" r="3" fill="#fff" stroke="none"/><path d="M20 30h18M20 30l9 13M38 30l-9 13" stroke-width="2"/>`),
+        // telefono IP (anexo): base con teclado y tubo
+        telefono: svg(`<path d="M14 22c0-6 8-9 18-9s18 3 18 9v3c0 1.5-1.2 2.5-2.7 2.3l-6.6-.9c-1.4-.2-2.4-1.4-2.4-2.8V21c-4-1.2-8.6-1.2-12.6 0v2.6c0 1.4-1 2.6-2.4 2.8l-6.6.9C15.2 27.5 14 26.5 14 25z"/>` +
+            `<path d="M18 31h28l4 20H14z"/>` +
+            [[24, 37], [32, 37], [40, 37], [24, 44], [32, 44], [40, 44]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2" fill="#fff" stroke="none"/>`).join('')),
         servidor: svg([10, 25, 40].map(y => `<rect x="12" y="${y}" width="40" height="12" rx="2"/>` +
             `<path d="M18 ${y + 6}h14"/><circle cx="45" cy="${y + 6}" r="1.8" fill="#22c55e" stroke="none"/>`).join(''))
     };
 })();
-const COLOR_ROL = { submapa: '#0e7490', router: '#2563eb', distribucion: '#0d9488', acceso: '#475569', externo: '#3f3f46', antena: '#c2410c', servidor: '#7e22ce', olt: '#be185d' };
+const COLOR_ROL = { submapa: '#0e7490', router: '#2563eb', distribucion: '#0d9488', acceso: '#475569', externo: '#3f3f46', antena: '#c2410c', servidor: '#7e22ce', olt: '#be185d', telefono: '#15803d' };
 
 // Ubiquiti / Mimosa = radioenlace: se dibuja con antena (salvo sus switches/routers EdgeSwitch, EdgeRouter, UniFi Switch)
 function esAntena(n) {
@@ -1954,6 +1959,16 @@ function esServidor(n) {
     const marca = /supermicro|super\s?micro|\bHPE?\b|hewlett|proliant|vmware|esxi|vcenter|vsphere/i.test(txt);
     return marca && !(['switch', 'router'].includes(m.tipo) && m.fijo) &&
            !/switch|officeconnect|procurve|aruba|comware|\bSW\b/i.test(txt);
+}
+
+// Telefono IP (anexo): anuncia "telefono" por LLDP, o marca / modelo de telefono (Yealink, Grandstream, Fanvil...)
+const RE_TELEFONO = /yealink|grandstream|fanvil|\bsnom\b|polycom|\bvvx\b|soundpoint|avaya|htek|\bSIP-?T\d{2}|\bT\d{2}[A-Z]{0,2}(_E\d)?\b|\bGXP\d|\bGRP\d|\bGXV\d|\bDP7\d{2}|\bCP-\d{4}|ip\s?phone|tel[eé]fono|\banexo\b|\bKX-(NT|HDV|UT|TGP)/i;
+function esTelefono(n) {
+    const d = n.data(), m = d.metadata || {};
+    if (m.telefono) return true;
+    if (m.fijo && ['router', 'switch'].includes(m.tipo)) return false;
+    const txt = [d.vendor, m.marca, m.mfg_name, d.platform, d.model, m.sys_descr, m.sysName_lldp, d.id, d.label].filter(Boolean).join(' ');
+    return RE_TELEFONO.test(txt) && !/switch|router|RouterOS|\bOLT\b/i.test([d.platform, d.model].join(' '));
 }
 
 function rolDe(n) {
@@ -1990,10 +2005,10 @@ function estadoDe(n) {
 // ---- Menu "Tipos": ocultar equipos por tipo (preferencia de este navegador para cada mapa) ----
 const TIPOS_VISIBLES = [
     ['router', 'Router', '#2563eb'], ['distribucion', 'Switch', '#0d9488'], ['acceso', 'Switch de acceso', '#475569'], ['olt', 'OLT', '#be185d'],
-    ['antena', 'Antenas', '#c2410c'], ['servidor', 'Servidores', '#7e22ce'], ['externo', 'Otros / externos', '#3f3f46']];
+    ['antena', 'Antenas', '#c2410c'], ['servidor', 'Servidores', '#7e22ce'], ['telefono', 'Teléfonos IP (anexos)', '#15803d'], ['externo', 'Otros / externos', '#3f3f46']];
 let tiposOcultos = new Set();
 try { tiposOcultos = new Set(JSON.parse(localStorage.getItem('mapa-tipos-ocultos-' + new URLSearchParams(location.search).get('map')) || '[]')); } catch (e) {}
-function tipoVisible(n) { return n.data('antena') ? 'antena' : n.data('servidor') ? 'servidor' : (n.data('rol') || 'acceso'); }
+function tipoVisible(n) { return n.data('antena') ? 'antena' : n.data('servidor') ? 'servidor' : n.data('telefono') ? 'telefono' : (n.data('rol') || 'acceso'); }
 function aplicarTipos() {
     const cy = TopologyViewer.cy;
     if (!cy) return;
@@ -2116,7 +2131,9 @@ function decorar(cy) {
         n.data('rol', rol);
         n.data('estado', estadoDe(n));
         const antena = rol !== 'olt' && rol !== 'submapa' && esAntena(n), servidor = rol !== 'olt' && rol !== 'submapa' && !antena && esServidor(n);
-        const dibujo = antena ? 'antena' : servidor ? 'servidor' : rol;
+        const telefono = !['olt', 'submapa', 'router', 'distribucion'].includes(rol) && !antena && !servidor && esTelefono(n);
+        const dibujo = antena ? 'antena' : servidor ? 'servidor' : telefono ? 'telefono' : rol;
+        n.data('telefono', telefono);
         n.data('antena', antena);
         n.data('servidor', servidor);
         n.data('icon', ICONOS[dibujo]);
