@@ -31,6 +31,8 @@ GENERICOS = {"", "?", "switch", "router", "mikrotik", "default", "localhost"}
 CFG_HOST = {}
 # Equipos que no se dibujan en este mapa (pagina Hosts): por IP o por MAC
 OCULTAR = {"ips": set(), "macs": set(), "ppp": True}
+# equipos de los submapas / mapas hermanos (se escanean en su propio mapa)
+OTROS_MAPAS = {"ips": set(), "macs": set(), "nombres": set(), "mapas": []}
 SIN_ESCANEO = set()   # hosts "solo dibujar": no se les manda SNMP ni ping
 API_ROS = {}          # usuario API de RouterOS (solo lectura) para leer las VLANs del bridge
 
@@ -634,6 +636,11 @@ def main():
         OCULTAR["ips"] = {str(x) for x in oc.get("ips", [])}
         OCULTAR["macs"] = {str(x).lower() for x in oc.get("macs", [])}
         OCULTAR["ppp"] = oc.get("ppp", True) is not False
+        otros = oc.get("otros_mapas") or {}
+        OTROS_MAPAS["ips"] = {str(x) for x in otros.get("ips", [])}
+        OTROS_MAPAS["macs"] = {str(x).lower() for x in otros.get("macs", [])}
+        OTROS_MAPAS["nombres"] = {str(x).lower() for x in otros.get("nombres", [])}
+        OTROS_MAPAS["mapas"] = [str(x) for x in otros.get("mapas", [])]
         MANUALES.extend(e for e in cfg_cred.get("enlaces", []) if isinstance(e, dict) and e.get("a") and e.get("b"))
         if isinstance(cfg_cred.get("api"), dict) and cfg_cred["api"].get("usuario"):
             API_ROS.update(cfg_cred["api"])
@@ -1565,14 +1572,28 @@ def main():
                                           if not (x.startswith(nodo + " ") and
                                                   coincide(x[len(nodo) + 1:].split(" [")[0], bset))) or "-"
     # Equipos ocultos en este mapa: se quitan, junto con lo que solo cuelga de ellos
-    escondidos = set()
-    if OCULTAR["ips"] or OCULTAR["macs"]:
+    escondidos, de_otros = set(), set()
+    OM = OTROS_MAPAS
+    if OCULTAR["ips"] or OCULTAR["macs"] or OM["ips"] or OM["macs"] or OM["nombres"]:
         for n, d in mapa.items():
             nd = d.get("node_details") or {}
             md = nd.get("metadata") or {}
             macs = {str(md.get(k, "")).lower() for k in ("mac", "mac_base")} - {"", "-"}
             if (nd.get("ip") and nd["ip"] in OCULTAR["ips"]) or macs & OCULTAR["macs"]:
                 escondidos.add(n)
+                continue
+            if nd.get("ip") in CFG_HOST:          # los hosts de este mapa nunca se quitan
+                continue
+            otras = md.get("otras_ips") or []
+            otras = [x.strip() for x in otras.split(",")] if isinstance(otras, str) else list(otras)
+            noms = {n.lower()} | {str(md.get(k, "")).lower() for k in ("sysName", "sysName_lldp")}
+            if ({nd.get("ip")} | set(otras)) & OM["ips"] or macs & OM["macs"] or noms & OM["nombres"]:
+                de_otros.add(n)
+        escondidos |= de_otros
+        # vecinos LLDP sin datos (solo nombre) que son de otro mapa
+        for d in mapa.values():
+            for v in [v for v in d.get("peers", {}) if v not in mapa and v.lower() in OM["nombres"]]:
+                d["peers"].pop(v)
         for n, d in mapa.items():
             if n in escondidos:
                 semillas.update(v for v in d.get("peers", {}) if v in mapa and v not in escondidos)
@@ -1605,8 +1626,11 @@ def main():
         for d in mapa.values():
             for n in ocultos & set(d.get("peers", {})):
                 d["peers"].pop(n)
-    if cortados or escondidos:
-        print(f"Puertos bloqueados: {len(cortados)} enlaces quitados; equipos ocultos: {len(escondidos)} "
+    if de_otros:
+        print(f"Equipos de otros mapas (submapas: {', '.join(OM['mapas'])}) quitados: {len(de_otros)}; "
+              f"más {len(ocultos)} que solo se veían a través de ellos o de equipos ocultos")
+    if cortados or escondidos - de_otros:
+        print(f"Puertos bloqueados: {len(cortados)} enlaces quitados; equipos ocultos: {len(escondidos - de_otros)} "
               f"elegidos y {len(ocultos)} que solo colgaban de ellos o de un puerto bloqueado")
 
     # Sin vecinos automaticos el mapa muestra solo los hosts elegidos: fuera los vecinos LLDP/CDP sin datos (grises)

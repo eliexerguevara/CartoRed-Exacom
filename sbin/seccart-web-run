@@ -205,6 +205,98 @@ def migrar_inventario():
             escribir_para_web(f, cfg)
 
 
+def mapas_a_excluir(mapa):
+    """Submapas: los mapas de la misma familia que no son este ni uno de sus mapas de arriba (sus submapas, sus
+    hermanos, etc.). Sus equipos se escanean en su propio mapa y no deben aparecer en este."""
+    padre = {}
+    for f in MAPAS.glob('*.json'):
+        if NOMBRE_MAPA.match(f.stem):
+            try:
+                padre[f.stem] = str(json.loads(f.read_text(encoding='utf-8')).get('padre') or '')
+            except (ValueError, OSError):
+                padre[f.stem] = ''
+
+    def arriba(m):
+        r, vistos = [], {m}
+        while padre.get(m) and padre[m] in padre and padre[m] not in vistos:
+            m = padre[m]
+            vistos.add(m)
+            r.append(m)
+        return r
+
+    ant = arriba(mapa)
+    raiz = ant[-1] if ant else mapa
+    familia = {m for m in padre if m == raiz or raiz in arriba(m)}
+    return sorted(familia - {mapa} - set(ant))
+
+
+def equipos_de_otros_mapas(mapa, inventario, propios):
+    """IPs, MACs y nombres de los equipos de los otros mapas de la familia (submapas y hermanos): sus hosts y lo
+    que esos mapas descubrieron desde sus hosts sin pasar por un host de este mapa."""
+    ips, macs, nombres, mapas_ex = set(), set(), set(), []
+    propios_ips = {h['ip'] for h in propios}
+    propios_nom = {h['nombre'].lower() for h in propios}
+    for m in mapas_a_excluir(mapa):
+        hosts_m = [h for h in inventario if m in (h.get('mapas') or []) and str(h.get('ip', '')) not in propios_ips
+                   and ip_valida(str(h.get('ip', '')))]
+        semillas_ip = {h['ip'] for h in hosts_m}
+        ips |= semillas_ip
+        nombres |= {str(h.get('nombre', '')).lower() for h in hosts_m if h.get('nombre')}
+        try:
+            pub = json.loads((PUBLICADOS / f'{m}.json').read_text(encoding='utf-8'))
+        except (ValueError, OSError):
+            pub = {}
+        if not isinstance(pub, dict) or 'cytoscape' in pub or 'nodes' in pub:
+            pub = {}
+        if hosts_m or pub:
+            mapas_ex.append(m)
+
+        def propio(n, d):
+            nd = (d or {}).get('node_details') or {}
+            return nd.get('ip') in propios_ips or n.lower() in propios_nom
+
+        vec = {}
+        for n, d in pub.items():
+            if isinstance(d, dict):
+                for v in d.get('peers') or {}:
+                    vec.setdefault(n, set()).add(v)
+                    vec.setdefault(v, set()).add(n)
+        inicio = [n for n, d in pub.items() if isinstance(d, dict) and
+                  (((d.get('node_details') or {}).get('ip') in semillas_ip) or n.lower() in nombres)]
+        vistos, pila = set(inicio), list(inicio)
+        while pila:
+            for v in vec.get(pila.pop(), ()):
+                if v not in vistos and not propio(v, pub.get(v)):
+                    vistos.add(v)
+                    pila.append(v)
+        for n in vistos:
+            d = pub.get(n)
+            if not isinstance(d, dict):
+                nombres.add(n.lower())
+                continue
+            if propio(n, d):
+                continue
+            nd = d.get('node_details') or {}
+            md = nd.get('metadata') or {}
+            nombres.add(n.lower())
+            for k in ('sysName', 'sysName_lldp'):
+                if md.get(k) and md[k] != '-':
+                    nombres.add(str(md[k]).lower())
+            if ip_valida(str(nd.get('ip') or '')):
+                ips.add(nd['ip'])
+            otras = md.get('otras_ips') or []
+            for x in (otras.split(',') if isinstance(otras, str) else otras):
+                if ip_valida(str(x).strip()):
+                    ips.add(str(x).strip())
+            for k in ('mac', 'mac_base'):
+                mac = str(md.get(k) or '').lower()
+                if re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', mac):
+                    macs.add(mac)
+    ips -= propios_ips
+    nombres -= propios_nom
+    return {'ips': sorted(ips), 'macs': sorted(macs), 'nombres': sorted(nombres), 'mapas': mapas_ex}
+
+
 def leer_config(mapa):
     """Hosts validados: nombre, tipo, ip, puerto, version (v1|v2c) y community (vacia = probar todas)."""
     cfg = json.loads((MAPAS / f'{mapa}.json').read_text(encoding='utf-8'))
@@ -237,7 +329,9 @@ def leer_config(mapa):
     if not any(h['tipo'] in ('router', 'switch') for h in hosts):
         raise ValueError('El mapa no tiene ningún host de tipo Router o Switch (elige este mapa en el menú "Mapas" de algún host)')
     # equipos descubiertos que se ocultaron en este mapa
-    ocultar = {'ips': [], 'macs': [], 'ppp': cfg.get('ocultar_ppp', True) is not False}
+    ocultar = {'ips': [], 'macs': [], 'ppp': cfg.get('ocultar_ppp', True) is not False,
+               # equipos de los submapas / mapas hermanos: no aparecen aca (ni lo que se ve a traves de ellos)
+               'otros_mapas': equipos_de_otros_mapas(mapa, inventario, hosts)}
     for o in cfg.get('ocultos', []):
         if isinstance(o, dict):
             if ip_valida(str(o.get('ip', ''))):
