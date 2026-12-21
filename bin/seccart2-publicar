@@ -38,6 +38,8 @@ MARCAS = [
     (r'tenda', 'TENDA'), (r'xiaomi', 'XIAOMI'), (r'samsung', 'SAMSUNG'), (r'apple', 'APPLE'), (r'dell', 'DELL'),
     (r'vmware', 'VMWARE'), (r'intel', 'INTEL'), (r'super ?micro', 'SUPERMICRO'), (r'mellanox|nvidia', 'NVIDIA'),
     (r'realtek', 'REALTEK'), (r'raspberry', 'RASPBERRY PI'), (r'espressif', 'ESPRESSIF'), (r'ezviz', 'EZVIZ'), (r'axis comm', 'AXIS'), (r'zkteco', 'ZKTECO'),
+    (r'yealink', 'YEALINK'), (r'fanvil', 'FANVIL'), (r'\bsnom\b', 'SNOM'), (r'polycom|plantronics', 'POLYCOM'),
+    (r'avaya', 'AVAYA'), (r'htek|hanlong', 'HTEK'), (r'panasonic', 'PANASONIC'),
 ]
 GENERICAS = {'zhejiang', 'shenzhen', 'hangzhou', 'beijing', 'shanghai', 'guangzhou', 'guangdong', 'co', 'co.',
              'ltd', 'ltd.', 'inc', 'inc.', 'technology', 'technologies', 'tech', 'corp', 'corporation', 'the'}

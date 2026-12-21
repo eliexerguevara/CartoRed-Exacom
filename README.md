@@ -35,10 +35,17 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   **plano de fondo** (imagen o PDF del edificio), **líneas con quiebres**, vistas propias (Lógico, Plano físico, un
   piso por vista) y exportar PNG / SVG / PDF. Se guarda en el servidor para todos los usuarios.
   Varios equipos a la vez: recuadro con el mouse, Ctrl+clic o Ctrl+A; se mueven juntos, se alinean o se reparten.
+  Menú **Ocultar**: ocultar por tipo (ej. todos los teléfonos) o uno por uno (buscando por nombre o IP), y volver
+  a mostrarlos. Es por vista y se guarda para todos.
 - **Tablas MAC**: en cada actualización se guarda la tabla de MAC (FDB) de cada router/switch: MAC, VLAN, puerto,
   IP (por ARP) y equipo del mapa. La página **Tablas MAC** busca por MAC, IP, equipo o VLAN y marca en qué puerto
   está conectado cada equipo (el que lo ve con menos MAC). Un equipo que quedó sin ningún enlace se conecta a ese
   puerto con una línea punteada azul ("deducido por tabla MAC").
+- **Teléfonos IP (anexos)**: ícono propio (verde). Se reconocen por la capacidad "teléfono" que anuncian por LLDP o
+  por marca / modelo (Yealink, Grandstream, Fanvil, Snom, Polycom, Avaya, Htek, Cisco IP Phone, Panasonic).
+  Como su LLDP atraviesa switches que lo reenvían, se ubican con las **tablas MAC de todos los switches**: quedan
+  conectados solo al puerto de acceso donde se ve su MAC (pocas MAC y que no va a otro switch), y se quitan los
+  enlaces falsos. Si ese switch no tiene SNMP, queda el puerto con menos MAC / vecinos de los que lo ven por LLDP.
 - **Submapas** (como en Zabbix): un mapa puede estar dentro de otro (ej. "SDLM Fisherton" dentro de "SDLM"). Cada
   submapa tiene sus propios hosts y se escanea por separado (solo ese sitio físico, con su propio proxy si hace
   falta). El mapa de arriba lo muestra como un ícono con su estado (equipos y cuántos no responden, en rojo si hay
