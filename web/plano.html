@@ -68,6 +68,8 @@ aside ul{padding-left:18px;margin:6px 0}
 #empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:16px}
 #empty .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;max-width:440px;text-align:center}
 #empty .card p{color:var(--muted)}
+#dlgEquipo{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.35)}
+#dlgEquipo iframe{width:100%;height:100%;border:0;background:transparent}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#1f2328;color:#fff;padding:8px 14px;border-radius:8px;font-size:12.5px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90%}
 #toast.on{opacity:.95}
 #zoomctl{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;gap:4px}
@@ -131,6 +133,7 @@ aside ul{padding-left:18px;margin:6px 0}
       </div>
     </div></div>
     <div id="toast"></div>
+    <div id="dlgEquipo" hidden><iframe id="ifEquipo" title="Equipo"></iframe></div>
   </div>
   <aside id="panel"></aside>
 </main>
@@ -646,7 +649,7 @@ function irAlLogin(){location.href='login.php?volver='+encodeURIComponent('plano
 window.addEventListener('beforeunload',e=>{if(dirty){save();}});
 
 /* ================== interacción ================== */
-let drag=null;
+let drag=null, ultimoClic={};
 svg.addEventListener('pointerdown',ev=>{
   $('#mExport').open=false;
   if(!L||!V) return;
@@ -662,6 +665,11 @@ svg.addEventListener('pointerdown',ev=>{
     }else exitLinkMode();
     return;
   }
+  if(k==='node'&&!edit){abrirEquipo(id);return}
+  // doble clic sobre un equipo (editando): el primer clic redibuja el equipo y el navegador pierde el dblclick
+  if(k==='node'){const ahora=Date.now();
+    if(ultimoClic.id===id&&ahora-ultimoClic.t<400){ultimoClic={};abrirEquipo(id);return}
+    ultimoClic={id,t:ahora};}
   if(k==='node'){select('node',id);if(edit){
       const ids=new Set([id]);
       if(ev.shiftKey){const T=buildTree(Object.keys(M.nodes).filter(visible),pickRoot(Object.keys(M.nodes).filter(visible)));
@@ -732,7 +740,7 @@ svg.addEventListener('pointerup',endDrag);svg.addEventListener('pointercancel',e
 svg.addEventListener('contextmenu',e=>e.preventDefault());
 svg.addEventListener('wheel',ev=>{ev.preventDefault();const r=svg.getBoundingClientRect();zoomAt(Math.exp(-ev.deltaY*0.0015),ev.clientX-r.left,ev.clientY-r.top)},{passive:false});
 svg.addEventListener('dblclick',ev=>{
-  if(!edit) return;
+  if(!edit) return;   // sin editar, un clic ya abre la ventana del equipo
   const t=ev.target.closest('[data-k]');if(!t) return;const k=t.dataset.k,id=t.dataset.id;const w=toWorld(ev);
   if(k==='edge'||k==='mh'){
     const e=M.edges.find(e=>e.id===id);const r=route(e);if(!r)return;
@@ -747,7 +755,8 @@ svg.addEventListener('dblclick',ev=>{
     }else insertWp(e,g,p);
     select('link',id);markDirty();
   }else if(k==='wp'){pushUndo();const g=V.edges[id];g.wps.splice(+t.dataset.i,1);if(!g.wps.length)delete V.edges[id];render();markDirty()}
-  else if(k==='node'||k==='zh'){const f=$('#panel [data-f=label],#panel [data-f=name]');if(f){f.focus();f.select()}}
+  else if(k==='node'){abrirEquipo(id)}
+  else if(k==='zh'){const f=$('#panel [data-f=name]');if(f){f.focus();f.select()}}
 });
 function insertWp(e,g,p){
   const A=box(e.a),B=box(e.b);const s={x:A.x+A.w/2,y:A.y+A.h/2},t={x:B.x+B.w/2,y:B.y+B.h/2};
@@ -755,6 +764,22 @@ function insertWp(e,g,p){
   for(let i=0;i<=g.wps.length;i++){const a=pts[i],b=pts[i+1];const l=Math.hypot(p.x-a.x,p.y-a.y)+Math.hypot(b.x-p.x,b.y-p.y)-Math.hypot(b.x-a.x,b.y-a.y);if(l<bl){bl=l;best=i}}
   g.wps.splice(best,0,p);
 }
+// Ventana del equipo (la misma del visor: datos, solapa Config para editarlo como host, ocultar, actualizar)
+function abrirEquipo(id){
+  const n=M.nodes[id];
+  if(!n) return;
+  if(n.manual){select('node',id);toast('Equipo manual del plano: se edita en el panel de la derecha.');return}
+  const f=$('#ifEquipo');
+  f.src='viewer.php?map='+encodeURIComponent(MAP)+'&equipo='+encodeURIComponent(id)+'&embebido=1';
+  $('#dlgEquipo').hidden=false;
+}
+window.addEventListener('message',ev=>{
+  if(ev.origin!==location.origin||!ev.data||ev.data.tipo!=='equipo-cerrado') return;
+  $('#dlgEquipo').hidden=true;
+  // se deja unos segundos para que termine un pedido en curso (ej. "Actualizar mapa ahora")
+  setTimeout(()=>{if($('#dlgEquipo').hidden)$('#ifEquipo').src='about:blank'},5000);
+  $('#bReload').onclick();   // nombre o tipo pueden haber cambiado
+});
 function select(t,id){sel=t?{t,id}:null;renderPanel();render()}
 function exitLinkMode(){linkMode=null;document.body.classList.remove('linkmode');$('#bLink').classList.remove('on');render()}
 
@@ -774,6 +799,9 @@ function renderPanel(){
   if(sel&&sel.t==='node'&&M.nodes[sel.id]){
     const n=M.nodes[sel.id];
     h+=`<h3>${esc(n.label)}</h3><div class="sub">${esc(TYPES[n.ty])} · ${esc(VENDORS[n.v].n)}${n.manual?' · manual':''}</div>`;
+    if(!n.manual) h+=`<div class="row" style="margin-top:0"><button class="btn on" data-a="equipo" style="flex:1">Editar equipo…</button></div>
+      <div class="hint" style="margin-top:8px;padding-top:0;border:0">Abre la ventana del equipo (datos, <b>Config</b> para guardarlo como host, ocultar, actualizar). También con doble clic.</div>
+      <label style="margin-top:14px;font-weight:600;color:var(--text)">Solo cómo se ve en este plano</label>`;
     h+=fld('Nombre visible','label',n.label,dis)+fld('IP','ip',n.ip,dis)+fld('Modelo / plataforma','model',n.model,dis)+fld('Detalle (STP, estado…)','info',n.info,dis);
     h+=`<label>Marca (color)</label><select data-f="vendor" ${dis}>${Object.entries(VENDORS).map(([k,v])=>`<option value="${k}" ${k===n.v?'selected':''}>${esc(v.n)}</option>`).join('')}</select>`;
     h+=`<label>Tipo (icono)</label><select data-f="typeOv" ${dis}>${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${k===n.ty?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
@@ -811,7 +839,8 @@ function renderPanel(){
       if(hid.length) h+=`<label>Ocultos en esta vista</label>${hid.map(id=>`<div class="row" style="margin-top:4px;align-items:center"><span style="flex:1">${esc(M.nodes[id].label)}</span><button class="btn" data-show="${esc(id)}">Mostrar</button></div>`).join('')}`;
     }
     h+=`<div class="hint"><b>Cómo se usa</b><ul>
-      <li><b>Editar</b> habilita mover equipos, zonas y líneas. Los cambios se guardan solos.</li>
+      <li><b>Clic en un equipo</b>: abre su ventana (la misma del visor, con <b>Config</b> para editarlo).</li>
+      <li><b>Editar</b> habilita mover equipos, zonas y líneas (ahí, doble clic abre la ventana del equipo). Los cambios se guardan solos.</li>
       <li>Arrastrá un equipo; con <b>Shift</b> arrastrás también todo lo que cuelga de él.</li>
       <li><b>+ Zona</b> crea un rectángulo (rack, sala, piso). Lo que quede adentro se mueve con la zona.</li>
       <li><b>Fondo…</b> carga un plano del edificio (imagen o PDF) para ubicar los equipos encima.</li>
@@ -852,6 +881,7 @@ $('#panel').addEventListener('click',e=>{
   if(b.dataset.show){pushUndo();V.hidden=V.hidden.filter(x=>x!==b.dataset.show);placeNew(V);renderPanel();render();markDirty();return}
   const a=b.dataset.a;if(!a)return;
   switch(a){
+    case 'equipo':abrirEquipo(sel.id);return;
     case 'hide':pushUndo();V.hidden.push(sel.id);sel=null;break;
     case 'root':if(!confirm('¿Usar este equipo como raíz y reordenar la vista actual? Se pierden las posiciones manuales de esta vista.'))return;pushUndo();L.root=sel.id;autoLayout(V);setTimeout(fit,30);break;
     case 'del':pushUndo();delete L.manual.nodes[sel.id];L.manual.links=L.manual.links.filter(l=>l.a!==sel.id&&l.b!==sel.id);for(const v of L.views)delete v.pos[sel.id];sel=null;buildModel();break;
