@@ -45,6 +45,14 @@ details.menu summary::-webkit-details-marker{display:none}
 details.menu .items{position:absolute;right:0;top:calc(100% + 4px);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;z-index:20;min-width:220px;box-shadow:0 6px 20px rgba(0,0,0,.18)}
 details.menu .items button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:7px 10px;border-radius:6px;cursor:pointer;font:inherit}
 details.menu .items button:hover{background:var(--accent-soft)}
+details.menu .items.oc{width:300px;max-height:70vh;overflow:auto;padding:8px 10px}
+details.menu .items.oc h4{margin:8px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+details.menu .items.oc label.t{display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer}
+details.menu .items.oc label.t .n{margin-left:auto;color:var(--muted);font-size:11.5px}
+details.menu .items.oc input[type=search]{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+details.menu .items.oc .fila{display:flex;align-items:center;gap:6px;padding:3px 0}
+details.menu .items.oc .fila span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.menu .items.oc .fila button{display:inline-block;width:auto;padding:3px 8px;border:1px solid var(--line);font-size:12px}
 main{flex:1;display:flex;min-height:0}
 #stage{flex:1;position:relative;overflow:hidden;background:var(--grid)}
 #svg{width:100%;height:100%;display:block;touch-action:none;user-select:none;background:var(--paper)}
@@ -102,6 +110,10 @@ aside ul{padding-left:18px;margin:6px 0}
   <button class="btn" id="bReload" title="Vuelve a leer el mapa publicado (después de Actualizar en el visor)">&#x27F3; Datos</button>
   <button class="btn edit-only" id="bUndo" title="Deshacer (Ctrl+Z)">↶</button>
   <button class="btn edit-only" id="bRedo" title="Rehacer (Ctrl+Y)">↷</button>
+  <details class="menu" id="mOcultar">
+    <summary class="btn" title="Ocultar equipos en esta vista (por tipo o uno por uno)">Ocultar ▾</summary>
+    <div class="items oc" id="ocItems"></div>
+  </details>
   <span class="spacer"></span>
   <span id="status"></span>
   <details class="menu" id="mExport">
@@ -344,11 +356,13 @@ function dims(n){
   w=Math.min(340,Math.max(180,Math.ceil(w)+44));
   return {w,h:28+lines.length*13,lines};
 }
-const visible=id=>M.nodes[id]&&V.pos[id]&&!V.hidden.includes(id);
-function box(id){const p=V.pos[id],n=M.nodes[id];if(!p||!n||V.hidden.includes(id))return null;return {x:p.x,y:p.y,w:n.d.w,h:n.d.h}}
+// oculto en la vista: uno por uno (v.hidden) o por tipo (v.hiddenTypes, ej. todos los telefonos)
+const oculto=(v,id)=>v.hidden.includes(id)||(!!M.nodes[id]&&(v.hiddenTypes||[]).includes(M.nodes[id].ty));
+const visible=id=>M.nodes[id]&&V.pos[id]&&!oculto(V,id);
+function box(id){const p=V.pos[id],n=M.nodes[id];if(!p||!n||oculto(V,id))return null;return {x:p.x,y:p.y,w:n.d.w,h:n.d.h}}
 
 /* ================== diseño (layout) ================== */
-function mkView(id,name){return {id,name,pos:{},edges:{},zones:[],bg:null,hidden:[],header:null,laid:false}}
+function mkView(id,name){return {id,name,pos:{},edges:{},zones:[],bg:null,hidden:[],hiddenTypes:[],header:null,laid:false}}
 function newLayout(){return {version:1,title:'Mapa de red — '+MAP,subtitle:'',root:null,cur:'logica',
   views:[mkView('logica','Lógico'),mkView('fisico','Plano físico')],ov:{nodes:{},links:{}},manual:{nodes:{},links:[]}}}
 
@@ -382,7 +396,7 @@ function buildTree(ids,root){
 function pickRoot2(ids,adj){return ids.slice().sort((a,b)=>(adj[b].length-adj[a].length)||ncmp(a,b))[0]}
 
 function autoLayout(v){
-  const ids=Object.keys(M.nodes).filter(id=>!v.hidden.includes(id));
+  const ids=Object.keys(M.nodes).filter(id=>!oculto(v,id));
   if(!ids.length) return;
   const root=pickRoot(ids); L.root=root;
   const T=buildTree(ids,root);
@@ -417,7 +431,7 @@ function autoLayout(v){
   v.header={x:b.x,y:b.y-120};
 }
 function placeNew(v){
-  const missing=Object.keys(M.nodes).filter(id=>!v.pos[id]&&!v.hidden.includes(id));
+  const missing=Object.keys(M.nodes).filter(id=>!v.pos[id]&&!oculto(v,id));
   if(!missing.length) return 0;
   const boxes=()=>Object.entries(v.pos).map(([id,p])=>M.nodes[id]?{x:p.x,y:p.y,w:M.nodes[id].d.w,h:M.nodes[id].d.h}:null).filter(Boolean);
   const hit=(r)=>boxes().some(b=>r.x<b.x+b.w+10&&r.x+r.w+10>b.x&&r.y<b.y+b.h+10&&r.y+r.h+10>b.y);
@@ -628,7 +642,7 @@ function applyVP(){vpG.setAttribute('transform',`translate(${vp.x},${vp.y}) scal
 function boundsOf(v,nodesOnly){
   let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity;
   const add=(x,y,w,h)=>{x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x+w);y2=Math.max(y2,y+h)};
-  for(const [id,p] of Object.entries(v.pos)){const n=M.nodes[id];if(n&&!v.hidden.includes(id))add(p.x,p.y,n.d.w,n.d.h)}
+  for(const [id,p] of Object.entries(v.pos)){const n=M.nodes[id];if(n&&!oculto(v,id))add(p.x,p.y,n.d.w,n.d.h)}
   if(!nodesOnly){
     for(const z of v.zones) add(z.x,z.y,z.w,z.h);
     if(v.bg&&v.bg.src) add(v.bg.x,v.bg.y,v.bg.w,v.bg.h);
@@ -878,6 +892,7 @@ function renderPanel(){
     h+=`<label>Tipo (icono)</label><select data-f="typeOv" ${dis}>${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${k===n.ty?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
     h+=`<label>Notas (ubicación, contacto…)</label><textarea data-f="note" ${dis}>${esc(n.note||'')}</textarea>`;
     h+=`<label class="chk"><input type="checkbox" data-f="noSnmp" ${n.noSnmp?'checked':''} ${dis}> Borde punteado (no responde SNMP)</label>`;
+    if(!edit) h+=`<div class="row"><button class="btn" data-a="hide">Ocultar en esta vista</button></div>`;
     if(edit) h+=`<div class="row"><button class="btn" data-a="hide">Ocultar en esta vista</button><button class="btn" data-a="root">Usar como raíz</button>${n.manual?'<button class="btn danger" data-a="del">Eliminar</button>':''}${L.ov.nodes[n.id]?'<button class="btn" data-a="reset">Quitar cambios</button>':''}</div>`;
     const nb=M.edges.filter(e=>e.a===n.id||e.b===n.id);
     if(nb.length) h+=`<div class="hint"><b>Conexiones (${nb.length})</b><ul>${nb.map(e=>{const o=e.a===n.id?e.b:e.a;const ps=e.ports.map(p=>e.a===n.id?`${p[0]||'?'} → ${p[1]||'?'}`:`${p[1]||'?'} → ${p[0]||'?'}`).join(', ');return `<li>${esc(M.nodes[o].label)} <span style="color:var(--muted)">${esc(ps)}</span></li>`}).join('')}</ul></div>`;
@@ -909,6 +924,7 @@ function renderPanel(){
         h+=`<label>Transparencia del fondo</label><input type="range" min="0.1" max="1" step="0.05" value="${V.bg.op??0.55}" data-f="bgop" style="width:100%">`;
       }else h+=`<div class="row" style="margin-top:0"><button class="btn" data-a="bgchange">Cargar imagen o PDF…</button></div>`;
       const hid=V.hidden.filter(id=>M.nodes[id]);
+      if(hid.length||(V.hiddenTypes||[]).length) h+=`<div class="hint" style="margin-top:10px">Para ocultar por tipo (por ejemplo todos los teléfonos) o mostrar de nuevo, usá el menú <b>Ocultar ▾</b> de arriba.</div>`;
       if(hid.length) h+=`<label>Ocultos en esta vista</label>${hid.map(id=>`<div class="row" style="margin-top:4px;align-items:center"><span style="flex:1">${esc(M.nodes[id].label)}</span><button class="btn" data-show="${esc(id)}">Mostrar</button></div>`).join('')}`;
     }
     h+=`<div class="hint"><b>Cómo se usa</b><ul>
@@ -1037,6 +1053,45 @@ $('#bBg').onclick=()=>$('#fBg').click();
 $('#zIn').onclick=()=>{const r=svg.getBoundingClientRect();zoomAt(1.25,r.width/2,r.height/2)};
 $('#zOut').onclick=()=>{const r=svg.getBoundingClientRect();zoomAt(0.8,r.width/2,r.height/2)};
 $('#zFit').onclick=fit;
+/* ---- menu "Ocultar": por tipo y uno por uno (se guarda en la vista, para todos los usuarios) ---- */
+let ocFiltro='';
+function renderOcultar(){
+  const box=$('#ocItems');if(!box||!L||!V)return;
+  const cuenta={};for(const n of Object.values(M.nodes))cuenta[n.ty]=(cuenta[n.ty]||0)+1;
+  const ht=V.hiddenTypes||[];
+  let h=`<h4>Por tipo</h4>`;
+  for(const [k,t] of Object.entries(TYPES)) if(cuenta[k])
+    h+=`<label class="t"><input type="checkbox" data-ty="${k}" ${ht.includes(k)?'':'checked'}> ${esc(t)}<span class="n">${cuenta[k]}</span></label>`;
+  h+=`<h4>Un equipo</h4><input type="search" id="ocBuscar" placeholder="Buscar por nombre o IP…" value="${esc(ocFiltro)}">`;
+  const q=ocFiltro.trim().toLowerCase();
+  if(q){
+    const res=Object.entries(M.nodes).filter(([id,n])=>!V.hidden.includes(id)&&(`${n.label} ${n.ip||''}`).toLowerCase().includes(q)).slice(0,12);
+    h+=res.length?res.map(([id,n])=>`<div class="fila"><span title="${esc(n.label)}">${esc(n.label)}</span><button data-oc="${esc(id)}">Ocultar</button></div>`).join(''):`<div class="fila"><span style="color:var(--muted)">Ninguno coincide</span></div>`;
+  }
+  const hid=V.hidden.filter(id=>M.nodes[id]);
+  h+=`<h4>Ocultos uno por uno (${hid.length})</h4>`;
+  h+=hid.length?hid.map(id=>`<div class="fila"><span title="${esc(M.nodes[id].label)}">${esc(M.nodes[id].label)}</span><button data-mo="${esc(id)}">Mostrar</button></div>`).join('')+
+     (hid.length>1?`<div class="fila"><span></span><button data-mo="*">Mostrar todos</button></div>`:''):`<div class="fila"><span style="color:var(--muted)">Ninguno. También podés seleccionar equipos y usar "Ocultar en esta vista".</span></div>`;
+  h+=`<div class="fila" style="margin-top:6px"><span style="color:var(--muted);white-space:normal;font-size:11.5px">Solo afecta a esta vista (${esc(V.name)}). Se guarda para todos.</span></div>`;
+  box.innerHTML=h;
+}
+$('#mOcultar').addEventListener('toggle',()=>{if($('#mOcultar').open)renderOcultar()});
+document.addEventListener('click',e=>{const m=$('#mOcultar');if(m.open&&!e.composedPath().includes(m))m.open=false});
+$('#ocItems').addEventListener('input',e=>{
+  if(e.target.id==='ocBuscar'){ocFiltro=e.target.value;const pos=e.target.selectionStart;renderOcultar();const i=$('#ocBuscar');i.focus();i.setSelectionRange(pos,pos);return}
+  const k=e.target.dataset.ty;if(!k)return;
+  pushUndo();V.hiddenTypes=V.hiddenTypes||[];
+  if(e.target.checked) V.hiddenTypes=V.hiddenTypes.filter(x=>x!==k); else V.hiddenTypes.push(k);
+  if(sel&&sel.t==='node'&&!visible(sel.id))sel=null;for(const id of [...multi])if(!visible(id))multi.delete(id);
+  placeNew(V);renderPanel();render();markDirty();
+});
+$('#ocItems').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.oc){pushUndo();V.hidden.push(b.dataset.oc);if(sel&&sel.id===b.dataset.oc)sel=null;multi.delete(b.dataset.oc)}
+  else if(b.dataset.mo){pushUndo();V.hidden=b.dataset.mo==='*'?[]:V.hidden.filter(x=>x!==b.dataset.mo);placeNew(V)}
+  else return;
+  renderOcultar();renderPanel();render();markDirty();
+});
 $('#mExport').addEventListener('click',e=>{const b=e.target.closest('button[data-x]');if(!b)return;$('#mExport').open=false;
   ({png:exportPNG,svg:exportSVG,print:exportPrint,backup:exportBackup,restore:()=>$('#fRestore').click()})[b.dataset.x]()});
 $('#mapSel').onchange=e=>{location.href='plano.php?map='+encodeURIComponent(e.target.value)};
@@ -1102,7 +1157,7 @@ function setTopo(t){raw=t;if(!L)L=newLayout();startWith()}
 function startWith(){
   if(!L.views||!L.views.length) L.views=[mkView('logica','Lógico')];
   L.ov=L.ov||{nodes:{},links:{}};L.manual=L.manual||{nodes:{},links:[]};
-  for(const v of L.views){v.pos=v.pos||{};v.edges=v.edges||{};v.zones=v.zones||[];v.hidden=v.hidden||[]}
+  for(const v of L.views){v.pos=v.pos||{};v.edges=v.edges||{};v.zones=v.zones||[];v.hidden=v.hidden||[];v.hiddenTypes=v.hiddenTypes||[]}
   V=L.views.find(v=>v.id===L.cur)||L.views[0];L.cur=V.id;
   buildModel();
   const added=ensureViews();

@@ -443,6 +443,12 @@ def tipo_conexion(la, lb):
     return "eth"
 
 
+# Telefono IP por marca / modelo (Yealink, Grandstream, Fanvil, Snom, Polycom, Avaya, Htek, Cisco IP Phone...)
+RE_TELEFONO = re.compile(r"yealink|grandstream|fanvil|\bsnom\b|polycom|\bvvx\b|soundpoint|avaya|htek|\bSIP-?T\d{2}|"
+                         r"\bT\d{2}[A-Z]{0,2}(_E\d)?\b|\bGXP\d|\bGRP\d|\bGXV\d|\bDP7\d{2}|\bCP-\d{4}|ip\s?phone|"
+                         r"tel[eé]fono|\banexo\b|\bKX-(NT|HDV|UT|TGP)", re.I)
+
+
 def lldp_telefono(valor):
     """lldpRemSysCapEnabled (BITS): bit 5 = telephone, es decir 0x04 en el primer octeto.
     net-snmp lo muestra como hexa ("24 00") o, si el octeto es imprimible, como texto ("$")."""
@@ -1309,6 +1315,87 @@ def main():
         ubicados.append(f"{n} -> {sw} {pto}")
     if ubicados:
         print(f"Ubicados por tabla de MAC ({len(ubicados)}): " + "; ".join(ubicados[:40]))
+
+    # Telefonos IP (y equipos de un solo puerto): su LLDP atraviesa switches que lo reenvian y aparecen
+    # "conectados" a varios. Se buscan sus MAC en las tablas de MAC de TODOS los switches y se dejan conectados
+    # solo al puerto de acceso donde estan enchufados: el que ve su MAC con pocas MAC (el telefono y la PC de
+    # atras) y que no es un puerto hacia otro router/switch. Si no aparece en un puerto de acceso (p. ej. el
+    # switch donde esta no tiene SNMP), queda como estaba y decide la regla de "un solo puerto" mas abajo.
+    nodos_nuc = {nodo_de_ip_n[h] for h in nucleo if nodo_de_ip_n.get(h) in mapa}
+    unicas = {}      # (nodo_switch, puerto) -> MACs distintas aprendidas
+    for host, filas_h in fdb_tabla.items():
+        nodo_sw = nodo_de_ip_n.get(host)
+        if nodo_sw:
+            for mac, _, pto in filas_h:
+                unicas.setdefault((nodo_sw, pto), set()).add(mac)
+    hacia_equipos = {}   # nodo_switch -> puertos (fisicos) que van a otro router/switch
+    for sw in nodos_nuc:
+        for p, pd in (mapa[sw].get("peers") or {}).items():
+            if p in nodos_nuc:
+                for c in pd.get("connections") or []:
+                    hacia_equipos.setdefault(sw, set()).add(puerto_fisico(c[0]) or (c[0] or "").lower())
+
+    def es_telefono(n, d):
+        nd = d.get("node_details") or {}
+        md = nd.get("metadata") or {}
+        if md.get("telefono"):
+            return True
+        txt = " ".join(str(x) for x in (nd.get("platform"), nd.get("vendor"), md.get("marca"), md.get("sysName_lldp"), n) if x)
+        return bool(RE_TELEFONO.search(txt)) and not re.search(r"switch|router|RouterOS|\bOLT\b", nd.get("platform") or "", re.I)
+
+    reubicados = []
+    for n, d in mapa.items():
+        nd = d.get("node_details") or {}
+        md = nd.get("metadata") or {}
+        if n in nodos_nuc or md.get("fijo") or not nd:
+            continue
+        peers_n = d.get("peers") or {}
+        orig = {re.sub(r"\s+", " ", (c[0] or "").strip().lower()): (c[0] or "").strip() for pd in peers_n.values()
+                for c in pd.get("connections") or []}
+        propios = set(orig) - {"", "uplink"}
+        if not es_telefono(n, d) and not (len(peers_n) > 1 and len(propios) == 1):
+            continue
+        macs = {str(md.get(k, "")).lower() for k in ("mac", "mac_base")}
+        otras = md.get("otras_ips") or []
+        otras = [x.strip() for x in otras.split(",")] if isinstance(otras, str) else list(otras)
+        for ipx in [nd.get("ip")] + otras:
+            if ipx and ip_mac.get(ipx):
+                macs.add(ip_mac[ipx])
+        macs -= {"", "-", "00:00:00:00:00:00"}
+        cand = []
+        for (sw, pto), vistas in unicas.items():
+            if sw == n or not macs & vistas or pto == "bridge" or es_logica(pto):
+                continue
+            if (puerto_fisico(pto) or pto.lower()) in hacia_equipos.get(sw, set()):
+                continue
+            cand.append((len(vistas), sw, pto))
+        if not cand:
+            continue
+        cnt, sw, pto = min(cand)
+        if cnt > 4:          # demasiadas MAC: es un puerto hacia otro switch (sin SNMP), no el de acceso
+            continue
+        quitar = [p for p in peers_n if p != sw and not (peers_n[p].get("manual"))]
+        ya = peers_n.get(sw)
+        if ya and not quitar and all(puerto_fisico(c[1]) == puerto_fisico(pto) for c in ya.get("connections") or []):
+            continue         # ya estaba bien
+        propio = orig[sorted(propios)[0]] if len(propios) == 1 else "uplink"
+        for p in quitar:
+            peers_n.pop(p, None)
+            (mapa.get(p, {}).get("peers") or {}).pop(n, None)
+        if ya:
+            suyo = ((ya.get("connections") or [[propio]])[0][0]) or propio
+            ya["connections"] = [[suyo, pto]]
+            mapa[sw].setdefault("peers", {}).setdefault(n, {})["connections"] = [[pto, suyo]]
+        else:
+            peers_n[sw] = {"connections": [[propio, pto]], "rstp": "activo", "por_mac": True}
+            mapa[sw].setdefault("peers", {})[n] = {"connections": [[pto, propio]], "rstp": "activo", "por_mac": True}
+        md = nd.setdefault("metadata", {})
+        md["conectado_por_mac"] = f"{sw} {pto} ({cnt} MAC{'s' if cnt != 1 else ''} en ese puerto)"
+        if quitar:
+            md["vistos_por_lldp_en"] = ", ".join(sorted(quitar))
+        reubicados.append(f"{n} -> {sw} {pto}" + (f" (se quitó de {', '.join(sorted(quitar))})" if quitar else ""))
+    if reubicados:
+        print(f"Teléfonos / equipos de un puerto ubicados por tabla de MAC ({len(reubicados)}): " + "; ".join(reubicados[:40]))
 
     # Puertos de cada router/switch y puertos bloqueados desde la pagina Hosts
     def norm(p):
