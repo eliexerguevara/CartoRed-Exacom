@@ -93,7 +93,7 @@ docker run -d -p 80:80 -v cartored-datos:/data -e CARTORED_USUARIO=admin -e CART
 ## Instalación automática (Ubuntu 22.04 / 24.04, Debian 12 / 13)
 
 ```bash
-bash instalador/generar.sh          # arma cartored-instalar.sh con el programa del último commit
+bash instalador/generar.sh          # arma cartored-instalar.sh y cartored-actualizar.sh (programa del último commit)
 sudo bash cartored-instalar.sh      # en el servidor: solo pide el usuario y la contraseña de la web
 ```
 
@@ -102,8 +102,21 @@ Para otro puerto en lugar del 80 (por ejemplo en una PC): `sudo CARTORED_PUERTO=
 
 `cartored-instalar.sh` es un solo archivo, con el programa adentro, que se copia al servidor. Instala paquetes,
 SecureCartography2 (sin la interfaz gráfica), crea el almacén cifrado, la web, los servicios y el primer
-usuario. Volver a ejecutarlo actualiza el programa y conserva los datos. Sin preguntas:
+usuario. Sin preguntas:
 `sudo CARTORED_USUARIO=admin CARTORED_CLAVE='...' bash cartored-instalar.sh`.
+
+### Actualizar
+
+`generar.sh` arma también `cartored-actualizar.sh`, que se usa en un equipo donde CartoRed ya está instalado:
+
+```bash
+sudo bash cartored-actualizar.sh
+```
+
+No pregunta nada: copia el programa nuevo (web, scripts, servicios) y reinicia Apache y los servicios. No
+cambia usuarios, contraseñas, puerto, mapas, hosts, comunidades, planos ni historial. Solo instala paquetes
+o cambia SecureCartography2 si a la versión nueva le hace falta. Si CartoRed no está instalado, avisa y no
+hace nada.
 
 ## Instalación manual (Ubuntu 24.04)
 

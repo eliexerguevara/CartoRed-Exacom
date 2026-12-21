@@ -12,3 +12,4 @@ enlaces.json
 *.tmp
 __pycache__/
 cartored-instalar.sh
+cartored-actualizar.sh
