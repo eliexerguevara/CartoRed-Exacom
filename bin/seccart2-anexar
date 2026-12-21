@@ -224,6 +224,150 @@ def clave_nombre(n):
     return n.strip().lower()
 
 
+MAC_NOMBRE = re.compile(r"^([0-9A-Fa-f]{2}[ :.-]?){5}[0-9A-Fa-f]{2}$")
+
+
+def consolidar_duplicados(mapa, nucleo, listados, ip_mac, comm, walk, es_generico):
+    """Junta en un solo nodo los nodos que son el mismo equipo. Devuelve textos 'duplicado -> equipo'."""
+    nucleo, listados = set(nucleo), set(listados)
+    nombres = [n for n, d in mapa.items() if isinstance(d.get("node_details"), dict)]
+    if len(nombres) < 2:
+        return []
+
+    def auto_nombre(n, nd):
+        md = nd.get("metadata") or {}
+        base = re.sub(r"\s+\d{1,3}(\.\d{1,3}){3}$", "", n).strip()   # "MikroTik 10.0.16.254" -> "MikroTik"
+        return bool(MAC_NOMBRE.match(n.strip())) or es_generico(base) or base.lower() in ("equipo", "sin ip") \
+            or (str(md.get("estado", "")).startswith("auto") and base != n and es_generico(base))
+
+    def comunidad(nd):
+        ip = nd.get("ip") or ""
+        if ip in nucleo:
+            return comm(ip)
+        return ((nd.get("metadata") or {}).get("snmp") or {}).get("community") or None
+
+    # MAC que el ARP da para muchas IPs: es la de un router (proxy-ARP), no identifica a un equipo
+    ips_por_mac = {}
+    for x, m in ip_mac.items():
+        ips_por_mac[m] = ips_por_mac.get(m, 0) + 1
+    def mac_valida(m):
+        return m and not m.startswith(("00:00:5e:", "00:00:0c:07:ac")) and not (int(m[:2], 16) & 1)  # sin VRRP/HSRP ni multicast
+    # tablas SNMP de los que responden: en paralelo
+    pedir = [(mapa[n]["node_details"]["ip"], comunidad(mapa[n]["node_details"]), o) for n in nombres
+             for o in (".1.3.6.1.2.1.4.20.1.1", ".1.3.6.1.2.1.2.2.1.6")
+             if mapa[n]["node_details"].get("ip") and comunidad(mapa[n]["node_details"])]
+    if pedir:
+        with ThreadPoolExecutor(32) as ex:
+            list(ex.map(lambda t: walk(*t), pedir))
+    info = {}
+    for n in nombres:
+        nd = mapa[n]["node_details"]
+        md = nd.get("metadata") or {}
+        ips = {x for x in [nd.get("ip")] + list(md.get("otras_ips") or []) if x}
+        macs = {str(md.get(k, "")).lower() for k in ("mac", "mac_base")}
+        c = comunidad(nd)
+        if c and nd.get("ip"):
+            for k in walk(nd["ip"], c, ".1.3.6.1.2.1.4.20.1.1"):      # ipAdEntAddr: todas sus IPs
+                if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", k) and not k.startswith(("127.", "0.")):
+                    ips.add(k)
+            for v in walk(nd["ip"], c, ".1.3.6.1.2.1.2.2.1.6").values():   # ifPhysAddress: MAC de sus interfaces
+                if v and len(v.split()) == 6:
+                    macs.add(":".join(v.split()).lower())
+        for x in list(ips):
+            if ip_mac.get(x) and ips_por_mac.get(ip_mac[x], 0) <= 2:
+                macs.add(ip_mac[x])
+        macs = {m for m in macs - {"", "-", "00:00:00:00:00:00"} if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", m) and mac_valida(m)}
+        nom = {clave_nombre(str(x)) for x in (md.get("sysName"), md.get("sysName_lldp"), None if auto_nombre(n, nd) else n)
+               if x and str(x) != "-" and not es_generico(str(x)) and not MAC_NOMBRE.match(str(x))}
+        fijo = bool(md.get("fijo")) or nd.get("ip") in nucleo or nd.get("ip") in listados
+        desc = md.get("sys_descr") or nd.get("platform") or ""
+        info[n] = {"ips": ips, "macs": macs, "nom": nom, "fijo": fijo, "desc": desc, "auto": auto_nombre(n, nd),
+                   "snmp": bool(c), "ip": nd.get("ip") or ""}
+
+    padre = {n: n for n in nombres}
+    def raiz(n):
+        while padre[n] != n:
+            padre[n] = padre[padre[n]]
+            n = padre[n]
+        return n
+
+    def cerca(a, b):   # MAC del mismo equipo: mismo fabricante (OUI) y a pocas direcciones
+        for x in a["macs"]:
+            for y in b["macs"]:
+                if x[:8] == y[:8] and not int(x[:2], 16) & 2 and abs(int(x.replace(":", ""), 16) - int(y.replace(":", ""), 16)) <= 32:
+                    return True
+        return False
+
+    for i, a_n in enumerate(nombres):
+        a = info[a_n]
+        for b_n in nombres[i + 1:]:
+            b = info[b_n]
+            if a["fijo"] and b["fijo"]:
+                continue        # dos hosts del usuario: no se tocan
+            compat = descs_compatibles([a["desc"], b["desc"]])
+            mismo = (a["ip"] and a["ip"] in b["ips"]) or (b["ip"] and b["ip"] in a["ips"]) \
+                or bool(a["macs"] & b["macs"]) \
+                or (bool(a["nom"] & b["nom"]) and compat) \
+                or ((a["auto"] or b["auto"]) and compat and firma_desc(a["desc"]) and firma_desc(b["desc"]) and cerca(a, b))
+            if mismo:
+                ra, rb = raiz(a_n), raiz(b_n)
+                if ra != rb:
+                    padre[rb] = ra
+
+    grupos = {}
+    for n in nombres:
+        grupos.setdefault(raiz(n), []).append(n)
+    textos = []
+    for miembros in grupos.values():
+        if len(miembros) < 2:
+            continue
+        if sum(info[m]["fijo"] for m in miembros) > 1:
+            continue        # dos hosts del usuario en el mismo grupo: no se adivina cual queda
+        queda = min(miembros, key=lambda m: (not info[m]["fijo"], not info[m]["snmp"], info[m]["auto"], len(m), m))
+        kd = mapa[queda]["node_details"]
+        km = kd.setdefault("metadata", {})
+        otras = set(km.get("otras_ips") or [])
+        for dup in miembros:
+            if dup == queda:
+                continue
+            dd = mapa[dup]
+            otras |= info[dup]["ips"]
+            # los enlaces del duplicado pasan al equipo que queda
+            for vec, p in list(dd.get("peers", {}).items()):
+                if vec in (queda, dup):
+                    continue
+                q = mapa[queda].setdefault("peers", {}).setdefault(vec, {k: v for k, v in p.items() if k != "connections"})
+                q.setdefault("connections", [])
+                for cn in p.get("connections", []):
+                    if cn not in q["connections"]:
+                        q["connections"].append(cn)
+            for n2, d2 in mapa.items():
+                pe = d2.get("peers", {})
+                if dup in pe:
+                    p = pe.pop(dup)
+                    if n2 in (queda, dup):
+                        continue
+                    q = pe.setdefault(queda, {k: v for k, v in p.items() if k != "connections"})
+                    q.setdefault("connections", [])
+                    for cn in p.get("connections", []):
+                        if cn not in q["connections"]:
+                            q["connections"].append(cn)
+            dmd = (dd.get("node_details") or {}).get("metadata") or {}
+            if not km.get("sysName") and dmd.get("sysName"):
+                km["sysName"] = dmd["sysName"]
+            if (not kd.get("platform") or kd.get("platform") in ("Vecino LLDP", "Sin respuesta")) and dd["node_details"].get("platform"):
+                kd["platform"] = dd["node_details"]["platform"]
+            km.setdefault("unido_de", [])
+            km["unido_de"] = sorted(set(km["unido_de"]) | {dup})
+            del mapa[dup]
+            textos.append(f"{dup} -> {queda}")
+        otras.discard(kd.get("ip"))
+        otras = {x for x in otras if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", x)}
+        if otras:
+            km["otras_ips"] = sorted(otras, key=lambda x: ipaddress.ip_address(x))
+    return textos
+
+
 def mac_txt(n):
     return ":".join(f"{(n >> s) & 255:02x}" for s in range(40, -8, -8))
 
@@ -1002,11 +1146,23 @@ def main():
             s = res.get(nd["ip"])
             if s:
                 nd["metadata"]["snmp"] = info_snmp(s["community"], nd["ip"])
+                if s.get("sysname"):
+                    nd["metadata"]["sysName"] = s["sysname"]
                 if nd.get("platform") in ("Vecino LLDP", "") and s["sysdescr"]:
                     nd["platform"] = nd["model"] = s["sysdescr"][:80]
             else:
                 nd["metadata"]["snmp"] = {"version": "-", "credencial": "", "community": "",
                                           "nota": "no responde SNMP con ninguna comunidad"}
+
+    # Unir duplicados: un mismo equipo puede llegar con varios nombres (el recorrido lo nombra con la MAC, un
+    # vecino LLDP/MNDP anuncia un nombre generico "MikroTik", cada interfaz tiene su IP). Se juntan si comparten
+    # una IP (las de la tabla ipAddrTable del equipo cuando responde SNMP), una MAC (incluidas las de sus
+    # interfaces), el mismo nombre de sistema con version compatible, o si uno tiene nombre generico / de MAC y
+    # sus MAC son del mismo equipo (mismo fabricante, a pocas direcciones) con la misma version. Nunca se juntan
+    # dos hosts cargados por el usuario entre si.
+    unidos_txt = consolidar_duplicados(mapa, nucleo, ips, ip_mac, comm, walk, es_generico)
+    if unidos_txt:
+        print(f"Equipos repetidos unidos ({len(unidos_txt)}): " + "; ".join(unidos_txt[:40]))
 
     # Equipos de nucleo (router/switch recorridos): fijos, con la comunidad que respondio
     for d in mapa.values():
