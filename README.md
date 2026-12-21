@@ -28,6 +28,12 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   configuradas en el bridge, con o sin tráfico. En el visor: selector de VLAN, recorrido puerto por puerto,
   camino entre dos equipos (principal y alternativo) y opción de ocultar lo que no tiene la VLAN.
 - **RSTP**: root marcado en el mapa, prioridad (`RSTP 3000 hex`), bridge ID, puerto y costo hacia el root.
+- **Plano** (botón **Plano** en el visor y en la lista de mapas): el mismo mapa ordenado como diagrama de red,
+  en árbol de izquierda a derecha (router → núcleo → distribución → acceso), líneas en ángulo recto con
+  `puerto ↔ puerto` en cada enlace, tarjetas con nombre, IP, modelo y RSTP, color por marca e ícono por tipo.
+  Se edita (botón **Editar**): **zonas** con nombre (Rack Pediatría, Rack Ecografía…) que se mueven con sus equipos,
+  **plano de fondo** (imagen o PDF del edificio), **líneas con quiebres**, vistas propias (Lógico, Plano físico, un
+  piso por vista) y exportar PNG / SVG / PDF. Se guarda en el servidor para todos los usuarios.
 - **Visor**: menú **Tipos** (ocultar routers, switches, antenas, OLT…), menú **Datos** (IP, RSTP, marca),
   fondo blanco, mapa de calles/satelital de fondo, orden guardado, etiquetas de VLAN ordenadas en bloque,
   exportar PNG.
@@ -91,6 +97,9 @@ bash instalador/generar.sh          # arma cartored-instalar.sh con el programa 
 sudo bash cartored-instalar.sh      # en el servidor: solo pide el usuario y la contraseña de la web
 ```
 
+Para otro puerto en lugar del 80 (por ejemplo en una PC): `sudo CARTORED_PUERTO=3000 bash cartored-instalar.sh`
+→ `http://<ip>:3000/mapa`. El puerto se conserva al volver a ejecutar el instalador.
+
 `cartored-instalar.sh` es un solo archivo, con el programa adentro, que se copia al servidor. Instala paquetes,
 SecureCartography2 (sin la interfaz gráfica), crea el almacén cifrado, la web, los servicios y el primer
 usuario. Volver a ejecutarlo actualiza el programa y conserva los datos. Sin preguntas:
@@ -123,7 +132,7 @@ usuario. Volver a ejecutarlo actualiza el programa y conserva los datos. Sin pre
 4. Carpetas de datos:
    ```bash
    sudo install -d -o root -g www-data -m 750 /var/lib/seccart-web /var/lib/seccart-web/historial /var/lib/seccart-web/puertos
-   for d in cola cuentas inventario mapas posiciones sesiones; do sudo install -d -o root -g www-data -m 2770 /var/lib/seccart-web/$d; done
+   for d in cola cuentas inventario mapas planos posiciones sesiones; do sudo install -d -o root -g www-data -m 2770 /var/lib/seccart-web/$d; done
    sudo install -d -m 755 /var/lib/seccart-web/estado /var/lib/seccart-web/vlanmem /var/lib/seccart-web/olt /root/mapas
    ```
 5. Primer usuario de la web (después se administran en la página **Usuarios**):
