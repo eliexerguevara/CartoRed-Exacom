@@ -72,7 +72,7 @@ function requiere_login() {
 }
 function volver_seguro($v) {
     // solo paginas de esta carpeta (nada de https://otro-sitio o //otro)
-    return is_string($v) && preg_match('#^(index|admin|viewer|nuevo|usuarios|comunidades|proxys)\.php(\?[^\s<>"]*)?$#', $v) ? $v : 'index.php';
+    return is_string($v) && preg_match('#^(index|admin|viewer|plano|nuevo|usuarios|comunidades|proxys)\.php(\?[^\s<>"]*)?$#', $v) ? $v : 'index.php';
 }
 
 // Estilos comunes (menu, botones, formularios) y menu superior

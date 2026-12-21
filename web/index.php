@@ -156,7 +156,8 @@ $NOMBRE = ['router' => 'routers', 'switch' => 'switches', 'antena' => 'antenas',
         <?php endif; ?>
 
         <div class="acciones" style="margin-top:auto">
-          <?php if ($res): ?><a class="btn prim" style="flex:1;height:44px" href="viewer.php?map=<?= urlencode($m['id']) ?>">Abrir mapa</a><?php endif; ?>
+          <?php if ($res): ?><a class="btn prim" style="flex:1;height:44px" href="viewer.php?map=<?= urlencode($m['id']) ?>">Abrir mapa</a>
+            <a class="btn" style="height:44px" href="plano.php?map=<?= urlencode($m['id']) ?>" title="Árbol con puertos, zonas (racks), plano de fondo y líneas con quiebres">Plano</a><?php endif; ?>
           <?php if ($m['web']): ?>
             <a class="btn" style="height:44px<?= !$res ? ';flex:1;border-color:var(--acento);color:#93c5fd;font-weight:600' : '' ?>" href="admin.php?mapa=<?= urlencode($m['id']) ?>"><?= $res ? 'Hosts' : 'Agregar hosts' ?></a>
             <button type="button" class="icono" style="height:44px;width:44px" aria-label="Actualizar <?= h($m['titulo']) ?>" title="Actualizar ahora"

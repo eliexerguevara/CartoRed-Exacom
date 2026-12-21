@@ -392,6 +392,7 @@
         <button class="ctrl-btn" id="btn-actualizar" onclick="actualizarMapa()" title="Vuelve a consultar la red (SNMP, ARP, LLDP, IP neighbor) y recarga el mapa">&#x27F3; Actualizar</button>
         <span id="estado-mapa" class="ctrl-btn" style="cursor:default;opacity:.85"></span>
         <button class="ctrl-btn" onclick="TopologyViewer.applyLayout('ordenado')" title="Vuelve al orden guardado (o al automático si no hay uno guardado)">Ordenado</button>
+        <button class="ctrl-btn" onclick="location.href='plano.php?map=' + encodeURIComponent(new URLSearchParams(location.search).get('map') || '')" title="Plano: árbol de izquierda a derecha con puertos en cada enlace, zonas (racks), plano de fondo y líneas con quiebres">Plano</button>
         <button class="ctrl-btn" id="btn-seleccionar" onclick="alternarSeleccion()"
                 title="Arrastra sobre el fondo para seleccionar varios equipos y arrastra uno de ellos para moverlos juntos. Esc quita la selección. Sin este modo: Shift + arrastrar.">Seleccionar</button>
         <button class="ctrl-btn" id="btn-guardar" onclick="guardarPosiciones()" title="Guarda la posición de los equipos tal como están; el botón Ordenado vuelve a este orden">Guardar</button>

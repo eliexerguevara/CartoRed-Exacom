@@ -7,6 +7,8 @@
 # SecureCartography2, almacen cifrado de credenciales, web, servicios y Apache.
 # Sirve tambien para actualizar: vuelve a copiar el programa y no toca mapas, hosts, comunidades ni historial.
 # Sin preguntas:  sudo CARTORED_USUARIO=admin CARTORED_CLAVE='...' bash cartored-instalar.sh
+# Otro puerto (por ejemplo en una PC donde el 80 está ocupado):  sudo CARTORED_PUERTO=3000 bash cartored-instalar.sh
+#   Se recuerda: al volver a ejecutar el instalador sin CARTORED_PUERTO queda el puerto que ya tenía.
 set -euo pipefail
 
 VERSION_SC2=1.2.1
@@ -50,6 +52,10 @@ main() {
         *) aviso "Probado en Ubuntu y Debian; este sistema es ${PRETTY_NAME:-desconocido}. Sigo igual." ;;
     esac
     echo "CartoRed-Exacom: instalación del servidor en ${PRETTY_NAME:-este equipo}"
+    PUERTO=${CARTORED_PUERTO:-}
+    if [ -n "$PUERTO" ] && ! { [[ $PUERTO =~ ^[0-9]{2,5}$ ]] && [ "$PUERTO" -ge 1 ] && [ "$PUERTO" -le 65535 ]; }; then
+        falla "CARTORED_PUERTO inválido: $PUERTO"
+    fi
     pedir_credenciales
 
     paso "Paquetes del sistema"
@@ -100,7 +106,7 @@ main() {
 
     paso "Carpetas de datos"
     install -d -o root -g www-data -m 750 "$BASE" "$BASE"/historial "$BASE"/puertos "$BASE"/proxy
-    for d in cola cuentas inventario mapas posiciones sesiones; do install -d -o root -g www-data -m 2770 "$BASE/$d"; done
+    for d in cola cuentas inventario mapas planos posiciones sesiones; do install -d -o root -g www-data -m 2770 "$BASE/$d"; done
     install -d -m 755 "$BASE"/estado "$BASE"/vlanmem "$BASE"/olt /var/lib/seccart-oui
     install -d -m 700 /root/mapas /root/seccart-proxy /root/.seccart2
 
@@ -145,13 +151,20 @@ PY
     if ! ls /etc/apache2/mods-enabled/php*.load >/dev/null 2>&1; then
         a2enmod -q "$(basename "$(ls /etc/apache2/mods-available/php*.load | head -1)" .load)"
     fi
+    if [ -n "$PUERTO" ]; then
+        # Apache escucha solo en ese puerto (el sitio por defecto también): la web queda en http://<ip>:$PUERTO/mapa
+        sed -i -E "s/^Listen [0-9]+$/Listen $PUERTO/" /etc/apache2/ports.conf
+        sed -i -E "s/<VirtualHost \*:[0-9]+>/<VirtualHost *:$PUERTO>/" /etc/apache2/sites-available/000-default.conf
+        ocupado=$(ss -ltnpH "sport = :$PUERTO" 2>/dev/null | grep -v apache2 || true)
+        [ -z "$ocupado" ] || aviso "El puerto $PUERTO ya lo usa otro programa ($ocupado): Apache no va a poder arrancar."
+    fi
     apache2ctl configtest 2>&1 | grep -v "Syntax OK" | grep -v AH00558 || true
 
     paso "Servicios"
     if hay_systemd; then
         systemctl daemon-reload
         systemctl enable -q --now apache2
-        systemctl reload apache2
+        systemctl restart apache2
         systemctl enable -q --now seccart-web.path seccart-web-auto.timer seccart-oui.timer
         systemctl start seccart-oui.service || aviso "No se pudo bajar la lista de fabricantes por MAC (se reintenta cada mes; se usa la del sistema)."
         systemctl start seccart-web.service || aviso "El primer arranque del servicio falló: journalctl -u seccart-web"
@@ -159,11 +172,14 @@ PY
         aviso "Sin systemd: servicios no activados (instalación de prueba)."
     fi
 
-    local ip
+    local ip puerto
     ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    puerto=$(awk '/^Listen [0-9]+$/{print $2; exit}' /etc/apache2/ports.conf 2>/dev/null)
+    [ "${puerto:-80}" = 80 ] && puerto='' || puerto=":$puerto"
     paso "Listo"
     cat <<FIN
-  Entra a:  http://${ip:-<ip-del-servidor>}/mapa   con el usuario "$USUARIO".
+  Entra a:  http://${ip:-<ip-del-servidor>}${puerto}/mapa   con el usuario "$USUARIO".
+  (en este mismo equipo también: http://localhost${puerto}/mapa)
 
   Primeros pasos:
     1. Comunidades SNMP: carga al menos una comunidad.
