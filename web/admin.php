@@ -172,6 +172,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             guardar_hosts($hosts);
         }
         $cfg['titulo'] = $t;
+        $padre = (string)($_POST['padre'] ?? '');
+        if ($padre !== '' && padre_valido($id, $padre)) $cfg['padre'] = $padre;
         guardar_cfg($id, $cfg);
         if ($origen === 'csv') {
             // sigue en "importar_csv" con el mapa nuevo
@@ -454,6 +456,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         header($volver); exit;
 
+    } elseif ($accion === 'ubicacion') {
+        // Submapa: dentro de qué mapa está y en qué equipo de ese mapa se conecta
+        if ($existe) {
+            $cfg = leer_cfg($m);
+            $padre = (string)($_POST['padre'] ?? '');
+            $en = trim((string)($_POST['conecta_en'] ?? ''));
+            $tipo = (string)($_POST['tipo_enlace'] ?? '');
+            $et = trim((string)($_POST['etiqueta_enlace'] ?? ''));
+            if (!padre_valido($m, $padre)) {
+                $_SESSION['flash_err'] = 'Ese mapa no puede ser el padre: es este mismo mapa o uno de sus submapas.';
+            } elseif ($et !== '' && !preg_match(RE_TITULO, $et)) {
+                $_SESSION['flash_err'] = 'Texto del enlace inválido (hasta 60 caracteres, sin < ni >).';
+            } else {
+                foreach (['padre', 'conecta_en', 'tipo_enlace', 'etiqueta_enlace'] as $k) unset($cfg[$k]);
+                if ($padre !== '') {
+                    $cfg['padre'] = $padre;
+                    if (ip_ok($en)) $cfg['conecta_en'] = $en;
+                    if (isset(TIPOS_ENLACE_SUBMAPA[$tipo])) $cfg['tipo_enlace'] = $tipo;
+                    if ($et !== '') $cfg['etiqueta_enlace'] = $et;
+                }
+                guardar_cfg($m, $cfg);
+                $_SESSION['flash'] = $padre !== '' ? 'Ubicación guardada: este mapa es un submapa de "' . titulo_de($padre) . '".'
+                                                   : 'Ubicación guardada: este mapa es un mapa principal.';
+            }
+        }
+        header($volver . '#opciones'); exit;
+
     } elseif ($accion === 'auto') {
         if ($existe) {
             $cfg = leer_cfg($m);
@@ -505,6 +534,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($accion === 'eliminar_mapa') {
         if ($existe) {
             $t = titulo_de($m);
+            // sus submapas pasan a estar dentro del padre de este mapa (o quedan como mapas principales)
+            $padre_m = (string)(leer_cfg($m)['padre'] ?? '');
+            foreach (hijos_de($m) as $h) {
+                $ch = leer_cfg($h);
+                if ($padre_m !== '') $ch['padre'] = $padre_m; else unset($ch['padre']);
+                unset($ch['conecta_en']);
+                guardar_cfg($h, $ch);
+            }
             unlink(BASE . "/mapas/$m.json");
             if (is_file(POSICIONES . "/$m.json")) unlink(POSICIONES . "/$m.json");
             $hosts = leer_hosts();
@@ -850,6 +887,46 @@ $J = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPE
   </section>
 
   <section data-panel="opciones" hidden style="display:flex;flex-direction:column;gap:20px">
+    <?php if ($mapa): $inf = mapas_info(); $padre_act = $inf[$mapa]['padre'] ?? '';
+      // equipos del mapa padre con IP (donde se conecta esta sucursal)
+      $eq_padre = [];
+      if ($padre_act !== '') foreach (leer_json(PUBLICADOS . "/$padre_act.json", []) as $n => $v) {
+          $ipp = $v['node_details']['ip'] ?? ''; if ($ipp !== '') $eq_padre[$ipp] = (string)$n; }
+      asort($eq_padre, SORT_NATURAL | SORT_FLAG_CASE); $hijos_m = hijos_de($mapa, $inf); ?>
+    <form method="post" class="tarjeta" id="f-ubicacion">
+      <div class="cab"><h2>Ubicación (submapas)</h2><button class="prim" style="margin-left:auto">Guardar ubicación</button></div>
+      <div class="cuerpo" style="display:flex;flex-direction:column;gap:18px">
+        <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="mapa" value="<?= h($mapa) ?>">
+        <input type="hidden" name="accion" value="ubicacion">
+        <p class="sub" style="margin:0;font-size:14px">Como en Zabbix: un mapa puede estar <b>dentro de otro</b> (ej. "SDLM Fisherton" dentro de "SDLM").
+          Cada mapa escanea solo sus propios hosts; el mapa de arriba muestra a este como un ícono con su estado, que lleva hasta acá.</p>
+        <label class="campo" style="max-width:420px">Dentro del mapa
+          <select name="padre" id="u-padre" onchange="document.getElementById('u-mas').hidden = !this.value">
+            <option value="">Ninguno: es un mapa principal</option>
+            <?php foreach ($inf as $id_p => $x): if (!padre_valido($mapa, $id_p, $inf)) continue;
+                  $pref = implode(' › ', array_map(fn($a) => $inf[$a]['titulo'], ruta_mapa($id_p, $inf))); ?>
+              <option value="<?= h($id_p) ?>" <?= $id_p === $padre_act ? 'selected' : '' ?>><?= h(($pref ? "$pref › " : '') . $x['titulo']) ?></option>
+            <?php endforeach; ?>
+          </select></label>
+        <div id="u-mas" style="display:flex;flex-wrap:wrap;gap:16px" <?= $padre_act === '' ? 'hidden' : '' ?>>
+          <label class="campo" style="min-width:260px;flex:1">Se conecta en el mapa de arriba a
+            <select name="conecta_en">
+              <option value="">Sin línea (solo el ícono)</option>
+              <?php foreach ($eq_padre as $ipp => $n): ?><option value="<?= h($ipp) ?>" <?= $ipp === ($inf[$mapa]['conecta_en'] ?? '') ? 'selected' : '' ?>><?= h("$n ($ipp)") ?></option><?php endforeach; ?>
+            </select>
+            <span class="sub" style="font-weight:400;font-size:13px"><?= $padre_act === '' ? 'Guarda primero el mapa de arriba para elegir el equipo.' : ($eq_padre ? 'Por ejemplo el router central que tiene la VPN hacia esta sucursal.' : 'El mapa de arriba todavía no tiene equipos publicados.') ?></span></label>
+          <label class="campo" style="min-width:180px">Tipo de enlace
+            <select name="tipo_enlace"><?php foreach (TIPOS_ENLACE_SUBMAPA as $k => $tt): ?><option value="<?= h($k) ?>" <?= $k === ($inf[$mapa]['tipo_enlace'] ?: 'vpn') ? 'selected' : '' ?>><?= h($tt) ?></option><?php endforeach; ?></select></label>
+          <label class="campo" style="min-width:200px">Texto en la línea (opcional)
+            <input name="etiqueta_enlace" maxlength="60" value="<?= h($inf[$mapa]['etiqueta'] ?? '') ?>" placeholder="ej. VPN WireGuard"></label>
+        </div>
+        <?php if ($hijos_m): ?><p class="sub" style="margin:0;font-size:14px">Submapas de este mapa:
+          <?php foreach ($hijos_m as $i => $hm): ?><?= $i ? ', ' : '' ?><a href="admin.php?mapa=<?= urlencode($hm) ?>#opciones"><?= h($inf[$hm]['titulo']) ?></a><?php endforeach; ?>
+          · <a href="nuevo.php?padre=<?= urlencode($mapa) ?>">Crear otro submapa</a></p>
+        <?php else: ?><p class="sub" style="margin:0;font-size:14px"><a href="nuevo.php?padre=<?= urlencode($mapa) ?>">Crear un submapa dentro de este mapa</a></p><?php endif; ?>
+      </div>
+    </form>
+    <?php endif; ?>
     <form method="post" class="tarjeta">
       <div class="cab"><h2>Descubrimiento</h2><button class="prim" style="margin-left:auto">Guardar opciones</button></div>
       <div class="cuerpo" style="display:flex;flex-direction:column;gap:18px">
@@ -1463,6 +1540,7 @@ document.querySelectorAll('#f-tipo [data-t]').forEach(b => b.onclick = () => {
   filtroTipo = b.dataset.t; document.querySelectorAll('#f-tipo [data-t]').forEach(x => x.setAttribute('aria-pressed', x === b)); pintar();
 });
 if (MAPA) solapaPagina(location.hash.slice(1) || 'hosts');
+window.addEventListener('hashchange', () => { if (MAPA && location.hash.length > 1) solapaPagina(location.hash.slice(1)); });
 pintar(); pintarDescubiertos(); pintarOcultos(); pintarEnlaces(); refrescar();
 <?php if (isset($_GET['importar'])): ?>$('dlg-csv').showModal();<?php endif; ?>
 </script>

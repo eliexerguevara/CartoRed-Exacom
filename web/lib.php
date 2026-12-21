@@ -104,3 +104,45 @@ function menu($activo) {
   </div>
 </header>
 <?php }
+
+// ---- Submapas (como Zabbix): cada mapa puede estar dentro de otro ("padre"). Cada uno tiene sus hosts y se
+// escanea por separado; el padre muestra a sus submapas como un icono con su estado que lleva a ese mapa. ----
+const DIR_MAPAS_CFG = '/var/lib/seccart-web/mapas';
+const TIPOS_ENLACE_SUBMAPA = ['vpn' => 'VPN / túnel', 'fibra' => 'Fibra / cable', 'radio' => 'Radioenlace', 'otro' => 'Otro'];
+function mapas_info() {
+    static $r = null;
+    if ($r !== null) return $r;
+    $r = [];
+    foreach (glob(DIR_MAPAS_CFG . '/*.json') ?: [] as $f) {
+        $id = basename($f, '.json');
+        if (!preg_match('/^[A-Za-z0-9_-]{1,40}$/', $id)) continue;
+        $c = json_decode((string)@file_get_contents($f), true) ?: [];
+        $r[$id] = ['titulo' => trim((string)($c['titulo'] ?? '')) ?: $id, 'padre' => (string)($c['padre'] ?? ''),
+                   'conecta_en' => (string)($c['conecta_en'] ?? ''), 'tipo_enlace' => (string)($c['tipo_enlace'] ?? ''),
+                   'etiqueta' => (string)($c['etiqueta_enlace'] ?? '')];
+    }
+    foreach ($r as $id => &$m) if ($m['padre'] !== '' && !isset($r[$m['padre']])) $m['padre'] = '';   // padre borrado
+    unset($m);
+    return $r;
+}
+// Antecesores de un mapa, del principal al padre directo (se corta si hubiera un ciclo)
+function ruta_mapa($id, $info = null) {
+    $info = $info ?? mapas_info(); $r = []; $vistos = [$id => true];
+    for ($p = $info[$id]['padre'] ?? ''; $p !== '' && isset($info[$p]) && !isset($vistos[$p]); $p = $info[$p]['padre']) {
+        $vistos[$p] = true; array_unshift($r, $p);
+    }
+    return $r;
+}
+function hijos_de($id, $info = null) {
+    $info = $info ?? mapas_info();
+    $r = array_keys(array_filter($info, fn($m) => $m['padre'] === $id));
+    usort($r, fn($a, $b) => strnatcasecmp($info[$a]['titulo'], $info[$b]['titulo']));
+    return $r;
+}
+// $padre sirve como padre de $id: existe, no es el mismo mapa ni uno de sus submapas (sin ciclos)
+function padre_valido($id, $padre, $info = null) {
+    $info = $info ?? mapas_info();
+    if ($padre === '') return true;
+    if ($padre === $id || !isset($info[$padre])) return false;
+    return !in_array($id, ruta_mapa($padre, $info), true);
+}
