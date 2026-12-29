@@ -751,20 +751,54 @@ function restoreSnap(s){const cur=L.cur;L=JSON.parse(s);V=L.views.find(v=>v.id==
 function doUndo(){if(!undoS.length)return;redoS.push(snapshot());restoreSnap(undoS.pop());updUndo()}
 function doRedo(){if(!redoS.length)return;undoS.push(snapshot());restoreSnap(redoS.pop());updUndo()}
 function setStatus(t,err){const s=$('#status');s.textContent=t;s.classList.toggle('err',!!err)}
-function markDirty(){dirty=true;setStatus('Cambios sin guardar…');clearTimeout(saveTimer);saveTimer=setTimeout(save,1000)}
+// Guardado: 1 s después del último cambio. Mientras no se confirme en el servidor, el diseño queda también en
+// este navegador (localStorage): si falla (sesión vencida, servidor caído, fondo muy pesado) no se pierde nada y
+// se recupera al volver a abrir el Plano. Si falla se reintenta solo cada 15 s.
+const PEND='cartored-plano-pendiente-'+MAP;let saving=false,saveErr='',saliendo=false;
+function guardarLocal(){try{localStorage.setItem(PEND,JSON.stringify({t:Date.now(),L}))}catch(e){
+  try{const c=JSON.parse(JSON.stringify(L));for(const v of c.views||[])if(v.bg&&v.bg.src)v.bg={...v.bg,src:'',_sinImagen:true};
+    localStorage.setItem(PEND,JSON.stringify({t:Date.now(),L:c,sinFondo:true}))}catch(e2){}}}
+function borrarLocal(){try{localStorage.removeItem(PEND)}catch(e){}}
+function markDirty(){dirty=true;guardarLocal();setStatus('Cambios sin guardar…');clearTimeout(saveTimer);saveTimer=setTimeout(save,1000)}
 async function save(){
   if(!L||!raw) return;
-  const body=JSON.stringify(L);
+  if(saving){clearTimeout(saveTimer);saveTimer=setTimeout(save,800);return}
+  saving=true;const body=JSON.stringify(L);
   setStatus('Guardando…');
   try{const r=await fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF':CSRF},body});
-    if(r.status===401) return irAlLogin();
+    if(r.status===401){saving=false;guardarLocal();toast('La sesión venció. Tus cambios quedaron en este navegador: ingresá de nuevo y se recuperan.',5000);saliendo=true;setTimeout(irAlLogin,2500);return}
     const j=await r.json().catch(()=>({}));
+    if(r.status===403){saving=false;guardarLocal();toast('La página quedó vieja. Se recarga y tus cambios se recuperan.',4000);saliendo=true;setTimeout(()=>location.reload(),2500);return}
     if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
-    dirty=false;setStatus('Guardado ✓');
-  }catch(err){setStatus('Error al guardar: '+err.message,true)}
+    if(JSON.stringify(L).length===body.length&&JSON.stringify(L)===body){dirty=false;borrarLocal();setStatus('Guardado ✓')}
+    else{clearTimeout(saveTimer);saveTimer=setTimeout(save,300)}   // hubo cambios mientras se guardaba
+    if(saveErr){saveErr='';toast('Guardado ✓')}
+  }catch(err){
+    guardarLocal();
+    const m=err.message==='Failed to fetch'?'sin conexión con el servidor':err.message;
+    setStatus('No se guardó: '+m+' (se reintenta solo)',true);
+    if(saveErr!==m){saveErr=m;toast('No se pudo guardar el Plano: '+m+'. Tus cambios quedan en este navegador y se reintenta cada 15 s.',7000)}
+    clearTimeout(saveTimer);saveTimer=setTimeout(save,15000);
+  }finally{saving=false}
 }
 function irAlLogin(){location.href='login.php?volver='+encodeURIComponent('plano.php?map='+MAP)}
-window.addEventListener('beforeunload',e=>{if(dirty){save();}});
+window.addEventListener('beforeunload',e=>{
+  if(!dirty||saliendo) return;
+  guardarLocal();
+  const body=JSON.stringify(L);
+  if(body.length<60000){try{fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json','X-CSRF':CSRF},body})}catch(err){}}
+  e.preventDefault();e.returnValue='';
+});
+// al abrir: si quedó un diseño sin guardar en este navegador y es más nuevo que el del servidor, se ofrece recuperarlo
+function recuperarPendiente(mtimeServidor){
+  let p=null;try{p=JSON.parse(localStorage.getItem(PEND)||'null')}catch(e){}
+  if(!p||!p.L||!p.L.views) return false;
+  if(mtimeServidor&&p.t<=mtimeServidor*1000){borrarLocal();return false}
+  const cuando=new Date(p.t).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'});
+  if(!confirm(`Hay cambios del Plano de este mapa que no se llegaron a guardar en el servidor (${cuando}).\n\n¿Recuperarlos y guardarlos ahora?`+(p.sinFondo?'\n\n(La imagen de fondo no entraba en el navegador: si cambiaste el fondo, volvé a cargarlo.)':''))){borrarLocal();return false}
+  if(p.sinFondo&&L) for(const v of p.L.views){const o=(L.views||[]).find(x=>x.id===v.id);if(v.bg&&v.bg._sinImagen){if(o&&o.bg&&o.bg.src){v.bg.src=o.bg.src;delete v.bg._sinImagen}else v.bg=null}}
+  L=p.L;return true;
+}
 
 /* ================== interacción ================== */
 let drag=null, ultimoClic={};
@@ -1280,6 +1314,7 @@ async function leerTopo(){
   t._src='mapa publicado '+MAP;
   return t;
 }
+let srvMtime=0;
 async function init(){
   setStatus('Cargando…');
   try{
@@ -1287,14 +1322,16 @@ async function init(){
     if(r.status===401) return irAlLogin();
     const j=await r.json();
     serverMode=true;raw=t;
-    L=j.layout&&j.layout.views?j.layout:null;
+    L=j.layout&&j.layout.views?j.layout:null;srvMtime=j.mtime||0;
     mapsList=j.maps||[];
     if(mapsList.length>1){const sl=$('#mapSel');sl.style.display='';sl.innerHTML=mapsList.map(m=>`<option ${m===MAP?'selected':''}>${esc(m)}</option>`).join('');}
   }catch(err){setStatus('No se pudo cargar: '+err.message,true);return}
   if(!L) L=newLayout();
+  const recuperado=recuperarPendiente(srvMtime);
   if(!raw){$('#empty').style.display='flex';renderTabs();renderPanel();setStatus('');return}
   startWith();
   setStatus('Listo');
+  if(recuperado){markDirty();toast('Cambios recuperados. Guardando…')}
 }
 $('#bReload').onclick=async()=>{
   try{setStatus('Leyendo el mapa publicado…');const t=await leerTopo();if(!t){toast('El mapa no está publicado');return}
