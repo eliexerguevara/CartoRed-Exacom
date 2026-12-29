@@ -39,6 +39,9 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   el **rombo naranja** de cada punta se arrastra por el borde del equipo (o se elige en el panel: arriba, abajo,
   izquierda, derecha) y los **círculos punteados** de cada tramo agregan puntos para llevar la línea por donde se
   quiera (por ejemplo, rodear un equipo). Siempre en tramos rectos, esquivando equipos cuando se puede.
+  Cada tramo tiene un cuadradito que lo corre de costado o arriba y abajo sin agregar puntos.
+  Botón **Guardar** (Ctrl+S): guarda y comprueba en el servidor que quedó igual. Si otra pestaña u otro usuario
+  guardó el mismo plano mientras tanto, pregunta antes de pisarlo.
   Menú **Ocultar**: ocultar por tipo (ej. todos los teléfonos) o uno por uno (buscando por nombre o IP), y volver
   a mostrarlos. Es por vista y se guarda para todos.
 - **Tablas MAC**: en cada actualización se guarda la tabla de MAC (FDB) de cada router/switch: MAC, VLAN, puerto,

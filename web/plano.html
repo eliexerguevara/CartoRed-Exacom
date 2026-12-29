@@ -107,6 +107,7 @@ aside ul{padding-left:18px;margin:6px 0}
   <button class="btn edit-only" id="bNode" title="Agregar equipo manual">+ Equipo</button>
   <button class="btn edit-only" id="bBg" title="Cargar plano de fondo (imagen o PDF)">Fondo…</button>
   <button class="btn edit-only" id="bLayout" title="Reordenar automáticamente como árbol">Reordenar</button>
+  <button class="btn" id="bSave" title="Guardar ahora en el servidor y comprobar que quedó guardado (Ctrl+S)">&#x1F4BE; Guardar</button>
   <button class="btn" id="bReload" title="Vuelve a leer el mapa publicado (después de Actualizar en el visor)">&#x27F3; Datos</button>
   <button class="btn edit-only" id="bUndo" title="Deshacer (Ctrl+Z)">↶</button>
   <button class="btn edit-only" id="bRedo" title="Rehacer (Ctrl+Y)">↷</button>
@@ -693,8 +694,13 @@ function handlesSVG(){
         s+=`<rect data-k="mh" data-id="${esc(e.id)}" x="${cx-6*u}" y="${cy-6*u}" width="${12*u}" height="${12*u}" rx="${3*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${2*u}" style="cursor:${r.mode==='h'?'ew-resize':'ns-resize'}"><title>Arrastrá para mover el tramo. Doble clic sobre la línea agrega un punto de quiebre.</title></rect>`;}
       const pa=r.pts[0],pb=r.pts[r.pts.length-1],na=r.flip?e.b:e.a,nb=r.flip?e.a:e.b;
       for(const [pt,nid] of [[pa,na],[pb,nb]]) s+=`<rect data-k="ep" data-id="${esc(e.id)}" data-n="${esc(nid)}" x="${pt.x-5*u}" y="${pt.y-5*u}" width="${10*u}" height="${10*u}" transform="rotate(45 ${pt.x} ${pt.y})" fill="#f59e0b" stroke="#fff" stroke-width="${1.5*u}" style="cursor:move"><title>Arrastrá para conectar en otro lado o lugar de ${esc(M.nodes[nid].label)} (arriba, abajo, a los costados). Doble clic: vuelve a automático.</title></rect>`;
-      for(let i=1;i<r.pts.length-2;i++){const a=r.pts[i],b=r.pts[i+1];if(Math.hypot(b.x-a.x,b.y-a.y)<40)continue;
-        s+=`<circle data-k="addwp" data-id="${esc(e.id)}" cx="${(a.x+b.x)/2}" cy="${(a.y+b.y)/2}" r="${4.5*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${1.5*u}" stroke-dasharray="${2*u} ${1.5*u}" style="cursor:copy"><title>Arrastrá para agregar un punto y llevar la línea por otro lado (por ejemplo, rodear un equipo).</title></circle>`}
+      const P=r.pts;
+      for(let i=0;i<P.length-1;i++){const a=P[i],b=P[i+1],L2=Math.hypot(b.x-a.x,b.y-a.y);if(L2<14)continue;
+        if((r.mode==='h'||r.mode==='v')&&i===1) continue;   // el tramo del medio ya tiene su cuadradito (mueve la barra)
+        const hz=Math.abs(a.y-b.y)<.5;
+        s+=`<rect data-k="seg" data-id="${esc(e.id)}" data-i="${i}" x="${(a.x+b.x)/2-5*u}" y="${(a.y+b.y)/2-5*u}" width="${10*u}" height="${10*u}" rx="${2*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${2*u}" style="cursor:${hz?'ns-resize':'ew-resize'}"><title>Arrastrá para correr este tramo ${hz?'arriba o abajo':'a la izquierda o a la derecha'} (no agrega puntos).</title></rect>`;}
+      for(let i=1;i<r.pts.length-2;i++){const a=r.pts[i],b=r.pts[i+1];if(Math.hypot(b.x-a.x,b.y-a.y)<60)continue;
+        s+=`<circle data-k="addwp" data-id="${esc(e.id)}" cx="${a.x+(b.x-a.x)/4}" cy="${a.y+(b.y-a.y)/4}" r="${4.5*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${1.5*u}" stroke-dasharray="${2*u} ${1.5*u}" style="cursor:copy"><title>Arrastrá para agregar un punto y llevar la línea por otro lado (por ejemplo, rodear un equipo).</title></circle>`}
       (g.wps||[]).forEach((w,i)=>{s+=`<circle data-k="wp" data-id="${esc(e.id)}" data-i="${i}" cx="${w.x}" cy="${w.y}" r="${6*u}" fill="#1d6fd8" stroke="#fff" stroke-width="${2*u}" style="cursor:move"><title>Arrastrá el quiebre. Doble clic lo elimina.</title></circle>`});
     }
   }
@@ -760,33 +766,71 @@ function guardarLocal(){try{localStorage.setItem(PEND,JSON.stringify({t:Date.now
     localStorage.setItem(PEND,JSON.stringify({t:Date.now(),L:c,sinFondo:true}))}catch(e2){}}}
 function borrarLocal(){try{localStorage.removeItem(PEND)}catch(e){}}
 function markDirty(){dirty=true;guardarLocal();setStatus('Cambios sin guardar…');clearTimeout(saveTimer);saveTimer=setTimeout(save,1000)}
-async function save(){
-  if(!L||!raw) return;
-  if(saving){clearTimeout(saveTimer);saveTimer=setTimeout(save,800);return}
-  saving=true;const body=JSON.stringify(L);
-  setStatus('Guardando…');
-  try{const r=await fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF':CSRF},body});
-    if(r.status===401){saving=false;guardarLocal();toast('La sesión venció. Tus cambios quedaron en este navegador: ingresá de nuevo y se recuperan.',5000);saliendo=true;setTimeout(irAlLogin,2500);return}
+let srvRev=null;   // versión del diseño en el servidor (para no pisar lo que guardó otra pestaña u otro usuario)
+async function postPlano(body,forzar){
+  const ctl=new AbortController();const to=setTimeout(()=>ctl.abort(),45000);
+  try{
+    const h={'Content-Type':'application/json','X-CSRF':CSRF};
+    if(srvRev!=null) h['X-Plano-Rev']=String(srvRev);
+    if(forzar) h['X-Plano-Forzar']='1';
+    const r=await fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',headers:h,body,signal:ctl.signal});
     const j=await r.json().catch(()=>({}));
-    if(r.status===403){saving=false;guardarLocal();toast('La página quedó vieja. Se recarga y tus cambios se recuperan.',4000);saliendo=true;setTimeout(()=>location.reload(),2500);return}
+    return {r,j};
+  }catch(err){throw new Error(err.name==='AbortError'?'el servidor no respondió en 45 s':err.message==='Failed to fetch'?'sin conexión con el servidor':err.message)}
+  finally{clearTimeout(to)}
+}
+async function save(manual,forzar){
+  if(!L||!raw) {if(manual)alert('Todavía no se cargó el mapa: esperá a que termine de cargar.');return false}
+  if(saving){if(manual){toast('Ya se está guardando, un momento…')}else{clearTimeout(saveTimer);saveTimer=setTimeout(save,800)}return false}
+  if(conflicto&&!manual&&!forzar) return false;
+  clearTimeout(saveTimer);
+  saving=true;let body;
+  try{body=JSON.stringify(L)}catch(err){saving=false;setStatus('No se guardó: '+err.message,true);if(manual)alert('No se pudo preparar el diseño para guardar: '+err.message);return false}
+  setStatus('Guardando…');
+  try{
+    const {r,j}=await postPlano(body,forzar);
+    if(r.status===401){guardarLocal();saliendo=true;toast('La sesión venció. Tus cambios quedaron en este navegador: ingresá de nuevo y se recuperan.',5000);setTimeout(irAlLogin,2500);return false}
+    if(r.status===403){guardarLocal();saliendo=true;toast('La página quedó vieja. Se recarga y tus cambios se recuperan.',4000);setTimeout(()=>location.reload(),2500);return false}
+    if(r.status===409){
+      conflicto=true;guardarLocal();setStatus('No se guardó: el plano cambió en el servidor',true);
+      const msg=`Este plano se guardó desde otra pestaña u otro usuario${j.cuando?' ('+j.cuando+')':''} después de que lo abriste.\n\nAceptar: guardar TU versión encima.\nCancelar: no guardar y recargar la del servidor (perdés tus cambios de esta pestaña).`;
+      if(confirm(msg)){conflicto=false;saving=false;return save(true,true)}
+      borrarLocal();dirty=false;saliendo=true;location.reload();return false}
     if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
-    if(JSON.stringify(L).length===body.length&&JSON.stringify(L)===body){dirty=false;borrarLocal();setStatus('Guardado ✓')}
-    else{clearTimeout(saveTimer);saveTimer=setTimeout(save,300)}   // hubo cambios mientras se guardaba
+    if(j.rev!=null) srvRev=j.rev;
+    conflicto=false;
+    if(JSON.stringify(L)===body){dirty=false;borrarLocal();setStatus('Guardado ✓ '+new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}))}
+    else{saveTimer=setTimeout(save,300)}   // hubo cambios mientras se guardaba
     if(saveErr){saveErr='';toast('Guardado ✓')}
+    if(manual) await verificar(body,j);
+    return true;
   }catch(err){
     guardarLocal();
-    const m=err.message==='Failed to fetch'?'sin conexión con el servidor':err.message;
-    setStatus('No se guardó: '+m+' (se reintenta solo)',true);
-    if(saveErr!==m){saveErr=m;toast('No se pudo guardar el Plano: '+m+'. Tus cambios quedan en este navegador y se reintenta cada 15 s.',7000)}
-    clearTimeout(saveTimer);saveTimer=setTimeout(save,15000);
+    setStatus('No se guardó: '+err.message+' (se reintenta solo)',true);
+    if(manual) alert('No se pudo guardar el Plano en el servidor.\n\nMotivo: '+err.message+'\n\nTus cambios quedan en este navegador y se reintenta solo cada 15 s. Si sigue, pasá este mensaje a quien administra CartoRed.');
+    else if(saveErr!==err.message){saveErr=err.message;toast('No se pudo guardar el Plano: '+err.message+'. Tus cambios quedan en este navegador y se reintenta cada 15 s.',7000)}
+    saveTimer=setTimeout(save,15000);
+    return false;
   }finally{saving=false}
+}
+let conflicto=false;
+// Guardar a mano: además lee lo guardado en el servidor y lo compara con lo enviado
+async function verificar(body,j){
+  try{
+    const r=await fetch(`${API}?map=${encodeURIComponent(MAP)}`,{cache:'no-store',credentials:'same-origin'});
+    const k=await r.json();const lay=k.layout||{};delete lay._rev;
+    const env=JSON.parse(body);delete env._rev;
+    const igual=JSON.stringify(lay)===JSON.stringify(env);
+    if(igual) toast(`Guardado en el servidor y comprobado ✓ (${Math.round(body.length/1024)} KB, ${(L.views||[]).length} vista${L.views.length>1?'s':''})`,4000);
+    else alert('El servidor respondió que guardó, pero al leerlo de nuevo no coincide con lo que enviaste.\n\nPuede ser que otra pestaña u otro usuario esté guardando el mismo plano al mismo tiempo. Cerrá las otras pestañas del Plano de este mapa y tocá Guardar de nuevo.');
+  }catch(err){toast('Guardado ✓ (no se pudo comprobar: '+err.message+')',4000)}
 }
 function irAlLogin(){location.href='login.php?volver='+encodeURIComponent('plano.php?map='+MAP)}
 window.addEventListener('beforeunload',e=>{
-  if(!dirty||saliendo) return;
+  if(!dirty||saliendo||conflicto) return;
   guardarLocal();
   const body=JSON.stringify(L);
-  if(body.length<60000){try{fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json','X-CSRF':CSRF},body})}catch(err){}}
+  if(body.length<60000){try{fetch(`${API}?map=${encodeURIComponent(MAP)}`,{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json','X-CSRF':CSRF,...(srvRev!=null?{'X-Plano-Rev':String(srvRev)}:{})},body})}catch(err){}}
   e.preventDefault();e.returnValue='';
 });
 // al abrir: si quedó un diseño sin guardar en este navegador y es más nuevo que el del servidor, se ofrece recuperarlo
@@ -843,6 +887,7 @@ svg.addEventListener('pointerdown',ev=>{
   else if(k==='mh'&&edit){drag={type:'mh',id,...start};prepMh(drag)}
   else if(k==='wp'&&edit){const g=V.edges[id];drag={type:'wp',id,i:+t.dataset.i,o:{...g.wps[+t.dataset.i]},...start}}
   else if(k==='ep'&&edit){drag={type:'ep',id,n:t.dataset.n,...start}}
+  else if(k==='seg'&&edit){drag=prepSeg(id,+t.dataset.i,start)}
   else if(k==='addwp'&&edit){
     const e=M.edges.find(x=>x.id===id),r=route(e);
     const snap0=snapshot(),g=V.edges[id]=V.edges[id]||{};
@@ -882,6 +927,21 @@ function prepMove(d){
   // quiebres dentro de la zona
   if(d.zone) for(const [eid,g] of Object.entries(V.edges)) if(!d.eo[eid]&&g.wps&&g.wps.every(w=>w.x>d.zone.x&&w.x<d.zone.x+d.zone.w&&w.y>d.zone.y&&w.y<d.zone.y+d.zone.h)) d.eo[eid]=JSON.parse(JSON.stringify(g));
 }
+// Correr un tramo sin agregar puntos: la ruta actual se fija (sus esquinas pasan a ser los puntos de la línea y
+// cada punta queda en su lado y lugar); el tramo se mueve en perpendicular, arrastrando sus dos esquinas. Si toca un
+// equipo, la punta se desliza por ese lado del equipo.
+function prepSeg(id,i,start){
+  const e=M.edges.find(x=>x.id===id),r=route(e);if(!r)return null;
+  const sp=SPREAD[id],p=sp.plan,g=V.edges[id]=V.edges[id]||{};
+  const snap0=snapshot();
+  g.ends=g.ends||{};
+  if(!g.ends[p.a]||g.ends[p.a].t==null) g.ends[p.a]={side:p.sa,t:sp.ta};
+  if(!g.ends[p.b]||g.ends[p.b].t==null) g.ends[p.b]={side:p.sb,t:sp.tb};
+  g.wps=r.pts.slice(1,-1).map(c=>({x:c.x,y:c.y}));delete g.mx;delete g.my;
+  const P=[r.pts[0],...g.wps,r.pts[r.pts.length-1]];
+  const a=P[i],b=P[i+1];const hz=Math.abs(a.y-b.y)<.5;
+  return {type:'seg',id,i,hz,n:P.length,o:hz?a.y:a.x,ends:{a:p.a,b:p.b,sa:p.sa,sb:p.sb},...start,snap:snap0,pre:false,snapSeg:snap0};
+}
 function prepMh(d){
   const e=M.edges.find(e=>e.id===d.id);const r=route(e);d.mode=r.mode;
   d.sibs=[{id:e.id,o:r.val}];
@@ -891,7 +951,7 @@ svg.addEventListener('pointermove',ev=>{
   if(!drag) return;
   const dxs=ev.clientX-drag.sx,dys=ev.clientY-drag.sy;
   if(!drag.moved&&Math.hypot(dxs,dys)<3) return;
-  if(!drag.moved){drag.moved=true;if(drag.type!=='pan'&&drag.type!=='rect'){drag.snap=snapshot()}}
+  if(!drag.moved){drag.moved=true;if(drag.type!=='pan'&&drag.type!=='rect'&&drag.type!=='seg'){drag.snap=snapshot()}}
   const dx=dxs/vp.k,dy=dys/vp.k;
   switch(drag.type){
     case 'pan':vp.x=drag.o.x+dxs;vp.y=drag.o.y+dys;applyVP();return;
@@ -913,6 +973,16 @@ svg.addEventListener('pointermove',ev=>{
       break;}
     case 'mh':for(const s of drag.sibs){const g=V.edges[s.id]=V.edges[s.id]||{};const v=snap(s.o+(drag.mode==='h'?dx:dy),ev);if(drag.mode==='h')g.mx=v;else g.my=v}break;
     case 'wp':{const g=V.edges[drag.id];g.wps[drag.i]={x:snap(drag.o.x+dx,ev),y:snap(drag.o.y+dy,ev)};break}
+    case 'seg':{const g=V.edges[drag.id];if(!g||!g.wps)break;
+      const v=snap(drag.o+(drag.hz?dy:dx),ev),i=drag.i,last=drag.n-1;
+      for(const k of [i,i+1]){
+        if(k===0||k===last){   // punta: se desliza por el lado del equipo
+          const nid=k===0?drag.ends.a:drag.ends.b,side=k===0?drag.ends.sa:drag.ends.sb,R=box(nid);if(!R)continue;
+          const along=(side==='t'||side==='b');if(along===drag.hz)continue;   // ese tramo no se puede correr desde la punta
+          const tt=along?(v-R.x)/R.w:(v-R.y)/R.h;g.ends[nid]={side,t:Math.min(.95,Math.max(.05,tt))};
+        }else{const w=g.wps[k-1];if(drag.hz)w.y=v;else w.x=v}
+      }
+      break;}
     case 'ep':{const g=V.edges[drag.id]=V.edges[drag.id]||{};g.ends=g.ends||{};const R=box(drag.n);if(R){g.ends[drag.n]=nearestSide(R,toWorld(ev));delete g.mx;delete g.my}break}
     case 'zr':drag.z.w=Math.max(160,snap(drag.o.w+dx,ev));drag.z.h=Math.max(80,snap(drag.o.h+dy,ev));break;
     case 'bg':V.bg.x=drag.o.x+dx;V.bg.y=drag.o.y+dy;break;
@@ -929,6 +999,7 @@ function endDrag(){
     else if(d.zona){multi.clear();select('zone',d.zona)}   // clic simple dentro de una zona: la selecciona
     else render();
     return;}
+  if(drag.type==='seg'&&!drag.moved){drag.moved=true}   // un clic en el cuadradito no cambia nada visible
   if(drag.pre&&!drag.moved){drag.moved=true;drag.snap=drag.snap0}   // clic en el "+" del tramo: agrega el punto ahí
   if(drag.moved&&drag.type!=='pan'){pushUndo(drag.snap);markDirty();if(sel)renderPanel()}
   drag=null;
@@ -988,6 +1059,7 @@ document.addEventListener('keydown',ev=>{
   const inField=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'&&!inField&&edit){ev.preventDefault();ev.shiftKey?doRedo():doUndo()}
   else if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='y'&&!inField&&edit){ev.preventDefault();doRedo()}
+  else if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='s'){ev.preventDefault();save(true)}
   else if(ev.key==='Escape'){if(linkMode)exitLinkMode();else if(bgAdjust){bgAdjust=false;renderPanel();render()}else{multi.clear();select(null)}}
   else if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='a'&&!inField&&edit){ev.preventDefault();multi=new Set(Object.keys(M.nodes).filter(visible));setMulti()}
   else if(/^Arrow/.test(ev.key)&&!inField&&edit&&(multi.size||(sel&&sel.t==='node'))){   // flechas: mover lo elegido
@@ -1037,7 +1109,7 @@ function renderPanel(){
     {const g=V.edges[e.id]||{},en=g.ends||{};const SD={'':'Automático',t:'Arriba',b:'Abajo',l:'Izquierda',r:'Derecha'};
       for(const nid of [e.a,e.b]) h+=`<label>Lado de ${esc(M.nodes[nid].label)}</label><select data-f="lado" data-n="${esc(nid)}" ${dis}>${Object.entries(SD).map(([k,v])=>`<option value="${k}" ${(en[nid]?en[nid].side:'')===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`;}
     if(edit) h+=`<div class="row"><button class="btn" data-a="straight">Enderezar (ruta automática)</button>${e.manual?'<button class="btn danger" data-a="dellink">Eliminar enlace</button>':''}</div>`;
-    h+=`<div class="hint"><b>Mover la línea</b> (con <b>Editar</b>):<ul><li>El <b>rombo naranja</b> de cada punta: arrastralo por el borde del equipo para que la línea salga por arriba, abajo o por un costado, en el lugar que quieras. Doble clic: vuelve a automático.</li><li>Los <b>círculos punteados</b> en el medio de cada tramo: arrastralos para agregar un punto y llevar la línea por otro lado (por ejemplo, rodear un equipo). Podés agregar todos los que quieras.</li><li>Los <b>puntos azules</b> se arrastran; doble clic sobre uno lo elimina. Doble clic sobre la línea también agrega un punto.</li><li>El <b>cuadradito blanco</b> corre el tramo (se mueven juntos los de la misma barra; con <b>Shift</b> solo este).</li><li>Las líneas siempre van rectas y esquivan los equipos cuando pueden. Las que llegan al mismo lado de un equipo se reparten para no superponerse.</li></ul></div>`;
+    h+=`<div class="hint"><b>Mover la línea</b> (con <b>Editar</b>):<ul><li>El <b>rombo naranja</b> de cada punta: arrastralo por el borde del equipo para que la línea salga por arriba, abajo o por un costado, en el lugar que quieras. Doble clic: vuelve a automático.</li><li>Los <b>círculos punteados</b> de cada tramo: arrastralos para agregar un punto y llevar la línea por otro lado (por ejemplo, rodear un equipo). Podés agregar todos los que quieras.</li><li>Los <b>puntos azules</b> se arrastran; doble clic sobre uno lo elimina. Doble clic sobre la línea también agrega un punto.</li><li>Los <b>cuadraditos blancos</b> de cada tramo lo corren de costado o arriba y abajo <b>sin agregar puntos</b> (el del medio de una línea automática mueve la barra entera; con <b>Shift</b> solo esta línea).</li><li>Las líneas siempre van rectas y esquivan los equipos cuando pueden. Las que llegan al mismo lado de un equipo se reparten para no superponerse.</li></ul></div>`;
   }else if(sel&&sel.t==='zone'&&V.zones.find(z=>z.id===sel.id)){
     const z=V.zones.find(z=>z.id===sel.id);
     h+=`<h3>Zona</h3>`+fld('Nombre (ej. Rack Pediatría)','name',z.name,dis);
@@ -1288,10 +1360,15 @@ function exportBackup(){download(`plano-${MAP}-${new Date().toISOString().slice(
 
 /* ================== inicio ================== */
 function setTopo(t){raw=t;if(!L)L=newLayout();startWith()}
+// objeto "diccionario": las versiones anteriores del servidor devolvían {} vacío como [] (y en una lista no se guarda nada)
+const dic=x=>x&&typeof x==='object'&&!Array.isArray(x)?x:{};
+const lista=x=>Array.isArray(x)?x:[];
 function startWith(){
-  if(!L.views||!L.views.length) L.views=[mkView('logica','Lógico')];
-  L.ov=L.ov||{nodes:{},links:{}};L.manual=L.manual||{nodes:{},links:[]};
-  for(const v of L.views){v.pos=v.pos||{};v.edges=v.edges||{};v.zones=v.zones||[];v.hidden=v.hidden||[];v.hiddenTypes=v.hiddenTypes||[]}
+  if(!Array.isArray(L.views)||!L.views.length) L.views=[mkView('logica','Lógico')];
+  L.ov=dic(L.ov);L.ov.nodes=dic(L.ov.nodes);L.ov.links=dic(L.ov.links);
+  L.manual=dic(L.manual);L.manual.nodes=dic(L.manual.nodes);L.manual.links=lista(L.manual.links);
+  for(const v of L.views){v.pos=dic(v.pos);v.edges=dic(v.edges);v.zones=lista(v.zones);v.hidden=lista(v.hidden);v.hiddenTypes=lista(v.hiddenTypes);
+    for(const g of Object.values(v.edges)){if(g&&g.ends!==undefined)g.ends=dic(g.ends);if(g&&g.wps!==undefined)g.wps=lista(g.wps)}}
   V=L.views.find(v=>v.id===L.cur)||L.views[0];L.cur=V.id;
   buildModel();
   const added=ensureViews();
@@ -1322,7 +1399,7 @@ async function init(){
     if(r.status===401) return irAlLogin();
     const j=await r.json();
     serverMode=true;raw=t;
-    L=j.layout&&j.layout.views?j.layout:null;srvMtime=j.mtime||0;
+    L=j.layout&&j.layout.views?j.layout:null;srvMtime=j.mtime||0;srvRev=j.layout&&j.layout._rev!=null?j.layout._rev:0;
     mapsList=j.maps||[];
     if(mapsList.length>1){const sl=$('#mapSel');sl.style.display='';sl.innerHTML=mapsList.map(m=>`<option ${m===MAP?'selected':''}>${esc(m)}</option>`).join('');}
   }catch(err){setStatus('No se pudo cargar: '+err.message,true);return}
@@ -1333,6 +1410,7 @@ async function init(){
   setStatus('Listo');
   if(recuperado){markDirty();toast('Cambios recuperados. Guardando…')}
 }
+$('#bSave').onclick=()=>save(true);
 $('#bReload').onclick=async()=>{
   try{setStatus('Leyendo el mapa publicado…');const t=await leerTopo();if(!t){toast('El mapa no está publicado');return}
     const antes=raw?Object.keys(raw.nodes).length:0;raw=t;startWith();
