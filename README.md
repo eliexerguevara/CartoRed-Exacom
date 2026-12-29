@@ -35,6 +35,10 @@ Está construido sobre [Secure Cartography 2](https://github.com/scottpeterman/s
   **plano de fondo** (imagen o PDF del edificio), **líneas con quiebres**, vistas propias (Lógico, Plano físico, un
   piso por vista) y exportar PNG / SVG / PDF. Se guarda en el servidor para todos los usuarios.
   Varios equipos a la vez: recuadro con el mouse, Ctrl+clic o Ctrl+A; se mueven juntos, se alinean o se reparten.
+  Líneas: las que llegan al mismo lado de un equipo se reparten y las de distinto tipo no comparten tramo. Editando,
+  el **rombo naranja** de cada punta se arrastra por el borde del equipo (o se elige en el panel: arriba, abajo,
+  izquierda, derecha) y los **círculos punteados** de cada tramo agregan puntos para llevar la línea por donde se
+  quiera (por ejemplo, rodear un equipo). Siempre en tramos rectos, esquivando equipos cuando se puede.
   Menú **Ocultar**: ocultar por tipo (ej. todos los teléfonos) o uno por uno (buscando por nombre o IP), y volver
   a mostrarlos. Es por vista y se guarda para todos.
 - **Tablas MAC**: en cada actualización se guarda la tabla de MAC (FDB) de cada router/switch: MAC, VLAN, puerto,

@@ -462,40 +462,117 @@ function ensureViews(){
 }
 
 /* ================== geometría de enlaces ================== */
-function sideFacing(R,p){
+// Cada extremo de un enlace se apoya en un lado del equipo (t=arriba, b=abajo, l=izquierda, r=derecha) en una
+// posición 0..1 a lo largo de ese lado. Automático: los enlaces que llegan al mismo lado se reparten para no
+// superponerse. El usuario puede fijar el lado y la posición (arrastrando el extremo) y agregar quiebres.
+const SIDE_DIR={t:{x:0,y:-1},b:{x:0,y:1},l:{x:-1,y:0},r:{x:1,y:0}};
+function sideOf(R,p){   // lado de R que mira hacia el punto p
   const cx=R.x+R.w/2,cy=R.y+R.h/2;
-  if(p.x>=R.x+R.w) return {x:R.x+R.w,y:cy,h:true};
-  if(p.x<=R.x) return {x:R.x,y:cy,h:true};
-  return p.y>cy?{x:cx,y:R.y+R.h,h:false}:{x:cx,y:R.y,h:false};
+  if(p.x>=R.x+R.w) return 'r';
+  if(p.x<=R.x) return 'l';
+  return p.y>cy?'b':'t';
 }
+function sideFacing(R,p){const sd=sideOf(R,p);const a=anchorPt(R,sd,.5);return {x:a.x,y:a.y,h:sd==='l'||sd==='r'}}
+function anchorPt(R,side,t){
+  t=Math.min(.95,Math.max(.05,t??.5));
+  if(side==='t') return {x:R.x+R.w*t,y:R.y};
+  if(side==='b') return {x:R.x+R.w*t,y:R.y+R.h};
+  if(side==='l') return {x:R.x,y:R.y+R.h*t};
+  return {x:R.x+R.w,y:R.y+R.h*t};
+}
+function nearestSide(R,p){   // punto del borde de R más cercano a p -> {side,t}
+  const c=[['t',Math.abs(p.y-R.y)],['b',Math.abs(p.y-R.y-R.h)],['l',Math.abs(p.x-R.x)],['r',Math.abs(p.x-R.x-R.w)]].sort((a,b)=>a[1]-b[1])[0][0];
+  const t=(c==='t'||c==='b')?(p.x-R.x)/R.w:(p.y-R.y)/R.h;
+  return {side:c,t:Math.round(Math.min(.95,Math.max(.05,t))*20)/20};
+}
+// plan de cada enlace sin repartir: modo, lados y "ranura" (los de la misma barra comparten ranura)
+function planEdge(e){
+  const A=box(e.a),B=box(e.b); if(!A||!B) return null;
+  const g=V.edges[e.id]||{},ends=g.ends||{};
+  if((g.wps&&g.wps.length)||ends[e.a]||ends[e.b]){
+    const pa=g.wps&&g.wps.length?g.wps[0]:{x:B.x+B.w/2,y:B.y+B.h/2};
+    const pb=g.wps&&g.wps.length?g.wps[g.wps.length-1]:{x:A.x+A.w/2,y:A.y+A.h/2};
+    return {mode:'w',a:e.a,b:e.b,sa:(ends[e.a]||{}).side||sideOf(A,pa),sb:(ends[e.b]||{}).side||sideOf(B,pb),
+            ka:e.id,kb:e.id,fa:ends[e.a],fb:ends[e.b]};
+  }
+  if(B.x>=A.x+A.w+24||A.x>=B.x+B.w+24){
+    const [u,w]=A.x>B.x?[e.b,e.a]:[e.a,e.b];const W=box(w);
+    return {mode:'h',a:u,b:w,sa:'r',sb:'l',ka:u+'|h|'+Math.round(W.x)+'|'+e.kind,bus:u+'|h|'+Math.round(W.x),kb:e.id};
+  }
+  const [u,w]=A.y>B.y?[e.b,e.a]:[e.a,e.b];const U=box(u),W=box(w);
+  if(W.y<U.y+U.h) return {mode:'x',a:u,b:w,sa:'r',sb:'r',ka:e.id,kb:e.id};
+  return {mode:'v',a:u,b:w,sa:'b',sb:'t',ka:u+'|v|'+Math.round(W.y)+'|'+e.kind,bus:u+'|v|'+Math.round(W.y),kb:e.id};
+}
+let SPREAD={};   // eid -> {ta, tb, off}
+function computeSpread(){
+  SPREAD={};const PL={};const slots={};   // nodo|lado -> {clave: [coordenadas del otro extremo]}
+  for(const e of M.edges){const p=planEdge(e);if(!p)continue;PL[e.id]=p;
+    for(const [n,sd,k,f,o] of [[p.a,p.sa,p.ka,p.fa,p.b],[p.b,p.sb,p.kb,p.fb,p.a]]){
+      if(f&&f.t!=null) continue;
+      const O=box(o);const c=(sd==='t'||sd==='b')?O.x+O.w/2:O.y+O.h/2;
+      const m=slots[n+'|'+sd]=slots[n+'|'+sd]||{};(m[k]=m[k]||[]).push(c);}
+  }
+  const tOf={};
+  for(const [ns,m] of Object.entries(slots)){
+    const ks=Object.keys(m).sort((x,y)=>(m[x].reduce((a,b)=>a+b,0)/m[x].length)-(m[y].reduce((a,b)=>a+b,0)/m[y].length));
+    ks.forEach((k,i)=>{tOf[ns+'|'+k]=(i+1)/(ks.length+1)});
+  }
+  // barras: los grupos de distinto tipo hacia la misma columna/fila van en paralelo, separados 10px
+  const bus={};
+  for(const p of Object.values(PL)) if(p.bus){const b=bus[p.bus]=bus[p.bus]||[];if(!b.includes(p.ka))b.push(p.ka)}
+  for(const [eid,p] of Object.entries(PL)){
+    const ta=p.fa&&p.fa.t!=null?p.fa.t:tOf[p.a+'|'+p.sa+'|'+p.ka],tb=p.fb&&p.fb.t!=null?p.fb.t:tOf[p.b+'|'+p.sb+'|'+p.kb];
+    const b=p.bus?bus[p.bus]:null;
+    SPREAD[eid]={plan:p,ta,tb,off:b&&b.length>1?(b.indexOf(p.ka)-(b.length-1)/2)*10:0};
+  }
+}
+// uno dos puntos con tramos rectos; elige el camino que no vuelve sobre el tramo anterior y que no atraviesa equipos
+function hop(p,q,dIn,dOut,avoid){
+  if(Math.abs(p.x-q.x)<.5||Math.abs(p.y-q.y)<.5) return [];
+  const mx=(p.x+q.x)/2,my=(p.y+q.y)/2;
+  const cands=[[{x:q.x,y:p.y}],[{x:p.x,y:q.y}],[{x:mx,y:p.y},{x:mx,y:q.y}],[{x:p.x,y:my},{x:q.x,y:my}]];
+  let best=null,bs=Infinity;
+  for(const c of cands){
+    const pts=[p,...c,q];let sc=c.length*2;
+    const d1={x:Math.sign(pts[1].x-p.x),y:Math.sign(pts[1].y-p.y)},d2={x:Math.sign(q.x-pts[pts.length-2].x),y:Math.sign(q.y-pts[pts.length-2].y)};
+    if(dIn&&d1.x===-dIn.x&&d1.y===-dIn.y) sc+=100;
+    if(dOut&&d2.x===-dOut.x&&d2.y===-dOut.y) sc+=100;
+    for(let i=0;i<pts.length-1;i++) for(const R of avoid) if(segHits(pts[i],pts[i+1],R)) sc+=30;
+    if(sc<bs){bs=sc;best=c}
+  }
+  return best;
+}
+function segHits(a,b,R){const x1=Math.min(a.x,b.x),x2=Math.max(a.x,b.x),y1=Math.min(a.y,b.y),y2=Math.max(a.y,b.y);
+  return x2>R.x+1&&x1<R.x+R.w-1&&y2>R.y+1&&y1<R.y+R.h-1}
 function route(e){
   let A=box(e.a),B=box(e.b); if(!A||!B) return null;
   const g=V.edges[e.id]||{};
-  let ia=e.a,ib=e.b,flip=false;
-  if(g.wps&&g.wps.length){
-    const s=sideFacing(A,g.wps[0]),t=sideFacing(B,g.wps[g.wps.length-1]);
-    const pts=[{x:s.x,y:s.y}];let cur=s,h=s.h;
-    for(const w of g.wps){ pts.push(h?{x:w.x,y:cur.y}:{x:cur.x,y:w.y}); pts.push({x:w.x,y:w.y}); cur=w; h=true; }
-    if(t.h) pts.push({x:cur.x,y:t.y}); else pts.push({x:t.x,y:cur.y});
-    pts.push({x:t.x,y:t.y});
-    return {pts:clean(pts),mode:'w',flip,src:e.a};
+  const sp=SPREAD[e.id]||(computeSpread(),SPREAD[e.id]);if(!sp) return null;
+  const p=sp.plan,flip=p.a!==e.a;
+  const U=box(p.a),W=box(p.b);
+  const s=anchorPt(U,p.sa,sp.ta),t=anchorPt(W,p.sb,sp.tb);
+  if(p.mode==='w'){
+    const da=SIDE_DIR[p.sa],db=SIDE_DIR[p.sb],ST=16;
+    const s1={x:s.x+da.x*ST,y:s.y+da.y*ST},t1={x:t.x+db.x*ST,y:t.y+db.y*ST};
+    const mids=(g.wps||[]).map(w=>({x:w.x,y:w.y}));
+    const chain=[s1,...mids,t1];const pts=[s,s1];
+    const avoid=Object.keys(M.nodes).filter(visible).map(box).filter(Boolean);
+    for(let i=0;i<chain.length-1;i++){
+      const dIn=i===0?da:null,dOut=i===chain.length-2?{x:-db.x,y:-db.y}:null;
+      pts.push(...hop(chain[i],chain[i+1],dIn,dOut,avoid),chain[i+1]);
+    }
+    pts.push(t);
+    return {pts:clean(pts),mode:'w',flip,src:p.a};
   }
-  if(B.x>=A.x+A.w+24||A.x>=B.x+B.w+24){
-    if(A.x>B.x){[A,B]=[B,A];flip=true}
-    const s={x:A.x+A.w,y:A.y+A.h/2},t={x:B.x,y:B.y+B.h/2};
-    const lw=TRUNK[(flip?e.b:e.a)+'|'+Math.round(t.x)]||0;
-    let mx=g.mx!=null?g.mx:Math.max(s.x+20,t.x-Math.max(95,lw+18));
+  if(p.mode==='h'){
+    const lw=TRUNK[p.a+'|'+Math.round(W.x)]||0;
+    let mx=g.mx!=null?g.mx:Math.max(s.x+20,t.x-Math.max(95,lw+18))+sp.off;
     mx=Math.min(Math.max(mx,s.x+8),t.x-8);
-    return {pts:clean([s,{x:mx,y:s.y},{x:mx,y:t.y},t]),mode:'h',flip,src:flip?e.b:e.a,val:mx,raw:[s,{x:mx,y:s.y},{x:mx,y:t.y},t]};
+    return {pts:clean([s,{x:mx,y:s.y},{x:mx,y:t.y},t]),mode:'h',flip,src:p.a,val:mx,raw:[s,{x:mx,y:s.y},{x:mx,y:t.y},t]};
   }
-  if(A.y>B.y){[A,B]=[B,A];flip=true}
-  const s={x:A.x+A.w/2,y:A.y+A.h},t={x:B.x+B.w/2,y:B.y};
-  if(t.y<s.y){ // se superponen: salir por los costados
-    const s2={x:A.x+A.w,y:A.y+A.h/2},t2={x:B.x+B.w,y:B.y+B.h/2};const mx=Math.max(s2.x,t2.x)+30;
-    return {pts:[s2,{x:mx,y:s2.y},{x:mx,y:t2.y},t2],mode:'x',flip,src:flip?e.b:e.a};
-  }
-  let my=g.my!=null?g.my:(s.y+t.y)/2; my=Math.min(Math.max(my,s.y+8),t.y-8);
-  return {pts:clean([s,{x:s.x,y:my},{x:t.x,y:my},t]),mode:'v',flip,src:flip?e.b:e.a,val:my,raw:[s,{x:s.x,y:my},{x:t.x,y:my},t]};
+  if(p.mode==='x'){const mx=Math.max(s.x,t.x)+30+sp.off;return {pts:[s,{x:mx,y:s.y},{x:mx,y:t.y},t],mode:'x',flip,src:p.a}}
+  let my=g.my!=null?g.my:(s.y+t.y)/2+sp.off; my=Math.min(Math.max(my,s.y+8),t.y-8);
+  return {pts:clean([s,{x:s.x,y:my},{x:t.x,y:my},t]),mode:'v',flip,src:p.a,val:my,raw:[s,{x:s.x,y:my},{x:t.x,y:my},t]};
 }
 // ancho de etiqueta más largo por "barra" (mismo origen y misma columna destino), para que no queden tapadas
 let TRUNK={};
@@ -560,6 +637,7 @@ function edgeSVG(e,isSel){
     const p=r.pts,n=p.length;
     // etiqueta sobre el último tramo (cerca del equipo destino)
     let a=p[n-2],b=p[n-1],x,y,anchor='start';
+    if(r.mode==='w'&&n>=4){a=p[1];b=p[2]}
     if(r.mode==='v'||r.mode==='x'){a=p[1];b=p[2]||p[1];}
     if(Math.abs(a.y-b.y)<.5){ // horizontal
       const right=b.x>a.x; x=right?Math.min(a.x+6,b.x-6):Math.max(a.x-6,b.x+6); anchor=right?'start':'end'; y=a.y-4;
@@ -613,6 +691,10 @@ function handlesSVG(){
       const g=V.edges[e.id]||{};
       if(r.mode==='h'||r.mode==='v'){const p=r.raw,a=p[1],b=p[2];const cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
         s+=`<rect data-k="mh" data-id="${esc(e.id)}" x="${cx-6*u}" y="${cy-6*u}" width="${12*u}" height="${12*u}" rx="${3*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${2*u}" style="cursor:${r.mode==='h'?'ew-resize':'ns-resize'}"><title>Arrastrá para mover el tramo. Doble clic sobre la línea agrega un punto de quiebre.</title></rect>`;}
+      const pa=r.pts[0],pb=r.pts[r.pts.length-1],na=r.flip?e.b:e.a,nb=r.flip?e.a:e.b;
+      for(const [pt,nid] of [[pa,na],[pb,nb]]) s+=`<rect data-k="ep" data-id="${esc(e.id)}" data-n="${esc(nid)}" x="${pt.x-5*u}" y="${pt.y-5*u}" width="${10*u}" height="${10*u}" transform="rotate(45 ${pt.x} ${pt.y})" fill="#f59e0b" stroke="#fff" stroke-width="${1.5*u}" style="cursor:move"><title>Arrastrá para conectar en otro lado o lugar de ${esc(M.nodes[nid].label)} (arriba, abajo, a los costados). Doble clic: vuelve a automático.</title></rect>`;
+      for(let i=1;i<r.pts.length-2;i++){const a=r.pts[i],b=r.pts[i+1];if(Math.hypot(b.x-a.x,b.y-a.y)<40)continue;
+        s+=`<circle data-k="addwp" data-id="${esc(e.id)}" cx="${(a.x+b.x)/2}" cy="${(a.y+b.y)/2}" r="${4.5*u}" fill="#fff" stroke="#1d6fd8" stroke-width="${1.5*u}" stroke-dasharray="${2*u} ${1.5*u}" style="cursor:copy"><title>Arrastrá para agregar un punto y llevar la línea por otro lado (por ejemplo, rodear un equipo).</title></circle>`}
       (g.wps||[]).forEach((w,i)=>{s+=`<circle data-k="wp" data-id="${esc(e.id)}" data-i="${i}" cx="${w.x}" cy="${w.y}" r="${6*u}" fill="#1d6fd8" stroke="#fff" stroke-width="${2*u}" style="cursor:move"><title>Arrastrá el quiebre. Doble clic lo elimina.</title></circle>`});
     }
   }
@@ -629,7 +711,7 @@ function renderNow(){
   if(!L||!V) return;
   $('#bgL').innerHTML=bgSVG();
   $('#zonesL').innerHTML=V.zones.map(z=>zoneSVG(z,sel&&sel.t==='zone'&&sel.id===z.id)).join('');
-  computeTrunks();
+  computeTrunks();computeSpread();
   $('#linksL').innerHTML=M.edges.map(e=>edgeSVG(e,sel&&sel.t==='link'&&sel.id===e.id)).join('');
   $('#nodesL').innerHTML=Object.values(M.nodes).map(n=>{const b=box(n.id);return b?nodeSVG(n,b,(sel&&sel.t==='node'&&sel.id===n.id)||multi.has(n.id)||(linkMode&&linkMode.a===n.id)):''}).join('');
   $('#hdrL').innerHTML=headerSVG();
@@ -726,6 +808,14 @@ svg.addEventListener('pointerdown',ev=>{
   else if(k==='edge'){select('link',id)}
   else if(k==='mh'&&edit){drag={type:'mh',id,...start};prepMh(drag)}
   else if(k==='wp'&&edit){const g=V.edges[id];drag={type:'wp',id,i:+t.dataset.i,o:{...g.wps[+t.dataset.i]},...start}}
+  else if(k==='ep'&&edit){drag={type:'ep',id,n:t.dataset.n,...start}}
+  else if(k==='addwp'&&edit){
+    const e=M.edges.find(x=>x.id===id),r=route(e);
+    const snap0=snapshot(),g=V.edges[id]=V.edges[id]||{};
+    if(!g.wps||!g.wps.length){g.wps=cornersOf(r);delete g.mx;delete g.my}
+    const pt={x:snap(+t.getAttribute('cx')),y:snap(+t.getAttribute('cy'))};
+    insertWp(e,g,pt);const i=g.wps.indexOf(pt);
+    drag={type:'wp',id,i,o:{...pt},...start,pre:true,snap0};}
   else if(k==='zh'){select('zone',id);if(edit){const z=V.zones.find(z=>z.id===id);
       const ids=Object.keys(M.nodes).filter(n=>{const b=box(n);return b&&b.x+b.w/2>z.x&&b.x+b.w/2<z.x+z.w&&b.y+b.h/2>z.y&&b.y+b.h/2<z.y+z.h});
       drag={type:'move',ids,zone:z,zo:{x:z.x,y:z.y},...start};prepMove(drag);}}
@@ -789,6 +879,7 @@ svg.addEventListener('pointermove',ev=>{
       break;}
     case 'mh':for(const s of drag.sibs){const g=V.edges[s.id]=V.edges[s.id]||{};const v=snap(s.o+(drag.mode==='h'?dx:dy),ev);if(drag.mode==='h')g.mx=v;else g.my=v}break;
     case 'wp':{const g=V.edges[drag.id];g.wps[drag.i]={x:snap(drag.o.x+dx,ev),y:snap(drag.o.y+dy,ev)};break}
+    case 'ep':{const g=V.edges[drag.id]=V.edges[drag.id]||{};g.ends=g.ends||{};const R=box(drag.n);if(R){g.ends[drag.n]=nearestSide(R,toWorld(ev));delete g.mx;delete g.my}break}
     case 'zr':drag.z.w=Math.max(160,snap(drag.o.w+dx,ev));drag.z.h=Math.max(80,snap(drag.o.h+dy,ev));break;
     case 'bg':V.bg.x=drag.o.x+dx;V.bg.y=drag.o.y+dy;break;
     case 'bgr':{const ar=drag.o.h/drag.o.w;const w=Math.max(100,drag.o.w+dx);V.bg.w=w;V.bg.h=ev.shiftKey?Math.max(60,drag.o.h+dy):w*ar;break}
@@ -804,6 +895,7 @@ function endDrag(){
     else if(d.zona){multi.clear();select('zone',d.zona)}   // clic simple dentro de una zona: la selecciona
     else render();
     return;}
+  if(drag.pre&&!drag.moved){drag.moved=true;drag.snap=drag.snap0}   // clic en el "+" del tramo: agrega el punto ahí
   if(drag.moved&&drag.type!=='pan'){pushUndo(drag.snap);markDirty();if(sel)renderPanel()}
   drag=null;
 }
@@ -819,16 +911,19 @@ svg.addEventListener('dblclick',ev=>{
     const p={x:snap(w.x),y:snap(w.y)};
     if(!g.wps||!g.wps.length){
       // convertir la ruta actual en quiebres editables: tomar las esquinas internas
-      const corners=r.pts.slice(1,-1);
-      g.wps=corners.length?corners.map(c=>({x:snap(c.x),y:snap(c.y)})):[p];
+      const corners=cornersOf(r);
+      g.wps=corners.length?corners:[p];
       delete g.mx;delete g.my;
       if(corners.length) insertWp(e,g,p);
     }else insertWp(e,g,p);
     select('link',id);markDirty();
-  }else if(k==='wp'){pushUndo();const g=V.edges[id];g.wps.splice(+t.dataset.i,1);if(!g.wps.length)delete V.edges[id];render();markDirty()}
+  }else if(k==='wp'){pushUndo();const g=V.edges[id];g.wps.splice(+t.dataset.i,1);if(!g.wps.length)delete g.wps;if(!Object.keys(g).length||(!g.wps&&!g.ends))delete V.edges[id];render();markDirty()}
+  else if(k==='ep'){pushUndo();const g=V.edges[id];if(g&&g.ends){delete g.ends[t.dataset.n];if(!Object.keys(g.ends).length)delete g.ends}render();renderPanel();markDirty()}
   else if(k==='node'){abrirEquipo(id)}
   else if(k==='zh'){const f=$('#panel [data-f=name]');if(f){f.focus();f.select()}}
 });
+// esquinas internas de la ruta actual (sin los extremos ni los tramos cortos de salida)
+function cornersOf(r){const p=r.mode==='w'?r.pts.slice(2,-2):r.pts.slice(1,-1);return p.map(c=>({x:snap(c.x),y:snap(c.y)}))}
 function insertWp(e,g,p){
   const A=box(e.a),B=box(e.b);const s={x:A.x+A.w/2,y:A.y+A.h/2},t={x:B.x+B.w/2,y:B.y+B.h/2};
   let best=0,bl=Infinity;const pts=[s,...g.wps,t];
@@ -905,8 +1000,10 @@ function renderPanel(){
     if(e.manual&&e.mids.length===1){const l=L.manual.links.find(l=>l.id===e.mids[0]);const fl=l.a!==e.a;
       h+=fld(`Puerto en ${M.nodes[e.a].label}`,'pa',fl?l.pb:l.pa,dis)+fld(`Puerto en ${M.nodes[e.b].label}`,'pb',fl?l.pa:l.pb,dis);}
     h+=`<label>Etiqueta (vacío = puertos detectados)</label><textarea data-f="elabel" ${dis} placeholder="${esc(e.ports.map(p=>p.join(' \u2194 ')).join('\n'))}">${esc(e.label||'')}</textarea>`;
+    {const g=V.edges[e.id]||{},en=g.ends||{};const SD={'':'Automático',t:'Arriba',b:'Abajo',l:'Izquierda',r:'Derecha'};
+      for(const nid of [e.a,e.b]) h+=`<label>Lado de ${esc(M.nodes[nid].label)}</label><select data-f="lado" data-n="${esc(nid)}" ${dis}>${Object.entries(SD).map(([k,v])=>`<option value="${k}" ${(en[nid]?en[nid].side:'')===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`;}
     if(edit) h+=`<div class="row"><button class="btn" data-a="straight">Enderezar (ruta automática)</button>${e.manual?'<button class="btn danger" data-a="dellink">Eliminar enlace</button>':''}</div>`;
-    h+=`<div class="hint"><b>Doblar la línea:</b><ul><li>Arrastrá el cuadradito blanco para correr el tramo (se mueven juntos los enlaces que comparten la misma "barra"; con <b>Shift</b> solo este).</li><li><b>Doble clic</b> sobre la línea agrega un quiebre; arrastrá los puntos azules.</li><li>Doble clic sobre un punto azul lo elimina.</li></ul></div>`;
+    h+=`<div class="hint"><b>Mover la línea</b> (con <b>Editar</b>):<ul><li>El <b>rombo naranja</b> de cada punta: arrastralo por el borde del equipo para que la línea salga por arriba, abajo o por un costado, en el lugar que quieras. Doble clic: vuelve a automático.</li><li>Los <b>círculos punteados</b> en el medio de cada tramo: arrastralos para agregar un punto y llevar la línea por otro lado (por ejemplo, rodear un equipo). Podés agregar todos los que quieras.</li><li>Los <b>puntos azules</b> se arrastran; doble clic sobre uno lo elimina. Doble clic sobre la línea también agrega un punto.</li><li>El <b>cuadradito blanco</b> corre el tramo (se mueven juntos los de la misma barra; con <b>Shift</b> solo este).</li><li>Las líneas siempre van rectas y esquivan los equipos cuando pueden. Las que llegan al mismo lado de un equipo se reparten para no superponerse.</li></ul></div>`;
   }else if(sel&&sel.t==='zone'&&V.zones.find(z=>z.id===sel.id)){
     const z=V.zones.find(z=>z.id===sel.id);
     h+=`<h3>Zona</h3>`+fld('Nombre (ej. Rack Pediatría)','name',z.name,dis);
@@ -956,6 +1053,9 @@ $('#panel').addEventListener('input',e=>{
     buildModel();
   }else if(sel&&sel.t==='link'){
     const e2=M.edges.find(x=>x.id===sel.id);
+    if(f==='lado'){const g=V.edges[e2.id]=V.edges[e2.id]||{};g.ends=g.ends||{};const n=e.target.dataset.n;
+      if(val)g.ends[n]={side:val,t:.5};else delete g.ends[n];if(!Object.keys(g.ends).length)delete g.ends;delete g.mx;delete g.my;
+      if(!Object.keys(g).length)delete V.edges[e2.id];render();markDirty();return}
     if(f==='kind'||f==='elabel'){const o=L.ov.links[e2.id]=L.ov.links[e2.id]||{};o[f==='kind'?'kind':'label']=val;
       if(f==='kind'&&e2.manual) for(const mid of e2.mids){const l=L.manual.links.find(l=>l.id===mid);if(l)l.kind=val}}
     else{const l=L.manual.links.find(l=>l.id===e2.mids[0]);const fl=l.a!==e2.a;const key=(f==='pa')!==fl?'pa':'pb';l[key]=val}
