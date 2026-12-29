@@ -35,16 +35,22 @@ $archivo = PLANOS . "/$mapa.json";
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $layout = is_file($archivo) ? json_decode((string)file_get_contents($archivo), true) : null;
-    salir(200, ['ok' => true, 'layout' => $layout, 'maps' => mapas_publicados()]);
+    salir(200, ['ok' => true, 'layout' => $layout, 'maps' => mapas_publicados(), 'mtime' => is_file($archivo) ? filemtime($archivo) : 0]);
 }
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') salir(405, ['ok' => false, 'error' => 'Método no permitido']);
 if (!hash_equals($csrf, (string)($_SERVER['HTTP_X_CSRF'] ?? ''))) salir(403, ['ok' => false, 'error' => 'La página quedó vieja: recargala.']);
 if (!is_dir(PLANOS) || !is_writable(PLANOS)) salir(500, ['ok' => false, 'error' => 'Falta la carpeta ' . PLANOS . ' (volvé a ejecutar el instalador)']);
 
 $cuerpo = (string)file_get_contents('php://input');
-if ($cuerpo === '' || strlen($cuerpo) > MAX_PLANO) salir(413, ['ok' => false, 'error' => 'Diseño vacío o demasiado grande (¿fondo muy pesado?)']);
+$largo = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+if ($cuerpo === '' && $largo > 0)   // PHP descarta el envío si supera post_max_size
+    salir(413, ['ok' => false, 'error' => 'El diseño pesa ' . round($largo / 1048576, 1) . ' MB y el servidor acepta ' . ini_get('post_max_size') .
+                ' (casi siempre es la imagen de fondo: cargala de nuevo o usá una más liviana). Actualizá CartoRed para subir el límite.']);
+if ($cuerpo === '' || strlen($cuerpo) > MAX_PLANO) salir(413, ['ok' => false, 'error' => 'Diseño vacío o demasiado grande (más de 30 MB): usá una imagen de fondo más liviana']);
 $d = json_decode($cuerpo, true);
 if (!is_array($d) || !is_array($d['views'] ?? null)) salir(400, ['ok' => false, 'error' => 'Diseño inválido']);
+$json = json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+if ($json === false) salir(400, ['ok' => false, 'error' => 'No se pudo guardar el diseño (' . json_last_error_msg() . ')']);
 
 // copia de la versión anterior, como mucho una cada 10 minutos
 if (is_file($archivo)) {
@@ -60,5 +66,9 @@ if (is_file($archivo)) {
         while (count($prev) > COPIAS) @unlink(array_shift($prev));
     }
 }
-guardar_json_seguro($archivo, $d);
-salir(200, ['ok' => true]);
+$tmp = $archivo . '.' . bin2hex(random_bytes(4)) . '.tmp';
+if (@file_put_contents($tmp, $json) !== strlen($json)) { @unlink($tmp); salir(500, ['ok' => false, 'error' => 'No se pudo escribir el diseño en el servidor (¿disco lleno?)']); }
+chmod($tmp, 0660);
+rename($tmp, $archivo);
+clearstatcache();
+salir(200, ['ok' => true, 'mtime' => filemtime($archivo)]);
